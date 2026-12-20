@@ -52,7 +52,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   tag:
-    name: Tag v${{ needs.plan.outputs.version }}
+    name: Tag
     needs: [plan, test]
     runs-on: ubuntu-latest
     permissions:
