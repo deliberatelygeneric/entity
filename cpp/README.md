@@ -22,8 +22,15 @@ entity::Generator::Options opts;
 opts.node  = 7;                    // 0-1023; default: $ENTITY_NODE_ID, else random
 opts.epoch = 1735689600000;        // Unix ms; default 2025-01-01T00:00:00Z
 opts.clock = [] { return my_ms(); };  // optional, for tests
+opts.sequence_start = [] { return 0u; };  // optional, for tests; low 12 bits used
 entity::Generator gen(opts);
 ```
+
+Each new millisecond starts its sequence at a random value from 0-4095 (a fast SplitMix64 PRNG,
+seeded once per generator from the OS). Two generators that share a node then collide only if
+they draw the same start in the same millisecond, about 1 in 4,096. When a millisecond's 4,096
+IDs run out, the next millisecond is borrowed and starts at 0. Set `sequence_start` only to make
+tests reproducible.
 
 Errors are thrown as `entity::Error` (derived from `std::invalid_argument`). Call `code()` to get an
 `entity::Error::Code`: `InvalidPrefix`, `InvalidId`, `InvalidNode`, `InvalidEpoch`,

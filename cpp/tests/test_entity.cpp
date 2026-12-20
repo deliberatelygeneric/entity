@@ -4,6 +4,7 @@
 #include <climits>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -43,6 +44,20 @@ entity::Generator::Options opts(std::optional<int> node, std::function<std::int6
   o.clock = std::move(clock);
   o.epoch = epoch;
   return o;
+}
+
+std::uint32_t zero() { return 0; }
+
+// Starts every new millisecond's sequence at 0, for tests that predate random starts.
+entity::Generator::Options zero_start(entity::Generator::Options o) {
+  o.sequence_start = zero;
+  return o;
+}
+
+// Returns DEFAULT_EPOCH + 1, + 2, ... so every call is a new millisecond.
+std::function<std::int64_t()> stepping_clock() {
+  auto t = std::make_shared<std::int64_t>(entity::DEFAULT_EPOCH);
+  return [t] { return ++*t; };
 }
 
 void set_env(const char* name, const char* value) {
@@ -137,7 +152,7 @@ TEST(invalid_prefixes) {
     CHECK(!entity::is_valid_prefix(prefix));
   }
   // A rejected prefix must not consume a sequence number.
-  entity::Generator h(opts(0, fixed(entity::DEFAULT_EPOCH)));
+  entity::Generator h(zero_start(opts(0, fixed(entity::DEFAULT_EPOCH))));
   CHECK_THROWS_CODE(h.generate("Bad"), Code::InvalidPrefix);
   CHECK_EQ(h.next_id(), 0);
 }
@@ -154,10 +169,15 @@ TEST(generation_vector) {
   const auto& gen = vectors()["generation"];
   std::vector<std::int64_t> ticks;
   for (const auto& t : gen["clock"].items) ticks.push_back(t.as_int());
-  std::size_t i = 0;
-  entity::Generator g(opts(static_cast<int>(gen["node"].as_int()), [&] { return ticks.at(i++); }));
+  std::vector<std::uint32_t> starts;
+  for (const auto& s : gen["sequence_starts"].items) starts.push_back(static_cast<std::uint32_t>(s.as_int()));
+  std::size_t i = 0, j = 0;
+  entity::Generator::Options o = opts(static_cast<int>(gen["node"].as_int()), [&] { return ticks.at(i++); });
+  o.sequence_start = [&] { return starts.at(j++); };
+  entity::Generator g(o);
   std::vector<std::string> got;
   for (std::size_t k = 0; k < ticks.size(); ++k) got.push_back(std::to_string(g.next_id()));
+  CHECK_EQ(j, starts.size());  // each start drawn exactly once per new millisecond
   CHECK_EQ(got.size(), gen["values"].items.size());
   for (std::size_t k = 0; k < got.size(); ++k) {
     harness::Context ctx("step " + std::to_string(k));
@@ -208,7 +228,7 @@ TEST(secret_alphabet_is_uniformish) {
 
 TEST(parse_fields_roundtrip) {
   const std::int64_t now = entity::DEFAULT_EPOCH + 1234567;
-  entity::Generator g(opts(77, fixed(now)));
+  entity::Generator g(zero_start(opts(77, fixed(now))));
   const entity::Parsed p = g.parse(g.generate("order"));
   CHECK_EQ(p.prefix, "order");
   CHECK_EQ(p.timestamp, now);
@@ -221,13 +241,13 @@ TEST(parse_fields_roundtrip) {
 }
 
 TEST(sequence_increments_within_millisecond) {
-  entity::Generator g(opts(1, fixed(entity::DEFAULT_EPOCH + 5)));
+  entity::Generator g(zero_start(opts(1, fixed(entity::DEFAULT_EPOCH + 5))));
   for (int i = 0; i < 10; ++i) CHECK_EQ(g.next_id() & 4095, i);
 }
 
 TEST(sequence_overflow_borrows_next_millisecond_without_blocking) {
   // A fixed clock would hang forever if the generator waited for the next ms.
-  entity::Generator g(opts(1, fixed(entity::DEFAULT_EPOCH + 5)));
+  entity::Generator g(zero_start(opts(1, fixed(entity::DEFAULT_EPOCH + 5))));
   std::vector<std::int64_t> ids;
   for (int i = 0; i < 4096 * 3 + 1; ++i) ids.push_back(g.next_id());
   CHECK(std::is_sorted(ids.begin(), ids.end()));
@@ -237,9 +257,75 @@ TEST(sequence_overflow_borrows_next_millisecond_without_blocking) {
   CHECK_EQ(last.sequence, 0);
 }
 
+TEST(sequence_starts_randomly_in_each_new_millisecond) {
+  entity::Generator g(opts(1, stepping_clock()));
+  std::vector<int> starts;
+  for (int i = 0; i < 4000; ++i) starts.push_back(static_cast<int>(g.next_id() & 4095));
+  CHECK(std::set<int>(starts.begin(), starts.end()).size() > 2000);  // ~2,500 expected of 4,096
+  CHECK(*std::min_element(starts.begin(), starts.end()) < 200);
+  CHECK(*std::max_element(starts.begin(), starts.end()) > 3900);
+}
+
+TEST(sequence_start_is_drawn_only_when_the_clock_moves_on) {
+  int calls = 0;
+  std::int64_t ms = entity::DEFAULT_EPOCH + 1;
+  entity::Generator::Options o = opts(1, [&] { return ms; });
+  o.sequence_start = [&] {
+    ++calls;
+    return std::uint32_t{100};
+  };
+  entity::Generator g(o);
+  for (int i = 0; i < 3; ++i) CHECK_EQ(g.next_id() & 4095, 100 + i);
+  ms -= 1;  // clock goes backwards: no new draw
+  g.next_id();
+  ms += 2;  // new millisecond: one new draw
+  g.next_id();
+  CHECK_EQ(calls, 2);
+}
+
+TEST(borrowed_millisecond_starts_at_zero) {
+  entity::Generator::Options o = opts(1, fixed(entity::DEFAULT_EPOCH + 5));
+  o.sequence_start = [] { return std::uint32_t{4095}; };
+  entity::Generator g(o);
+  const std::int64_t first = g.next_id();
+  const std::int64_t borrowed = g.next_id();
+  CHECK_EQ(first & 4095, 4095);
+  CHECK_EQ(borrowed >> 22, 6);
+  CHECK_EQ(borrowed & 4095, 0);
+}
+
+TEST(sequence_start_uses_low_12_bits) {
+  entity::Generator::Options o = opts(1, fixed(entity::DEFAULT_EPOCH + 5));
+  o.sequence_start = [] { return std::uint32_t{4096 * 3 + 42}; };
+  entity::Generator g(o);
+  CHECK_EQ(g.next_id() & 4095, 42);
+  entity::Generator::Options all_bits = opts(1, fixed(entity::DEFAULT_EPOCH + 5));
+  all_bits.sequence_start = [] { return UINT32_MAX; };
+  CHECK_EQ(entity::Generator(all_bits).next_id() & 4095, 4095);
+}
+
+TEST(generators_sharing_a_node_rarely_collide) {
+  entity::Generator a(opts(5, stepping_clock()));
+  entity::Generator b(opts(5, stepping_clock()));
+  int same = 0;
+  for (int i = 0; i < 4096 * 5; ++i) same += a.next_id() == b.next_id();
+  CHECK(same < 30);  // ~5 expected; without random starts all 20,480 would collide
+}
+
+TEST(each_generator_has_its_own_random_stream) {
+  entity::Generator a(opts(1, stepping_clock()));
+  entity::Generator b(opts(1, stepping_clock()));
+  std::vector<std::int64_t> va, vb;
+  for (int i = 0; i < 50; ++i) {
+    va.push_back(a.next_id());
+    vb.push_back(b.next_id());
+  }
+  CHECK(va != vb);
+}
+
 TEST(clock_moving_backwards_stays_monotonic) {
   std::int64_t t = entity::DEFAULT_EPOCH + 1000;
-  entity::Generator g(opts(2, [&] { return t; }));
+  entity::Generator g(zero_start(opts(2, [&] { return t; })));
   const std::int64_t a = g.next_id();
   t -= 500;
   const std::int64_t b = g.next_id();
@@ -319,7 +405,7 @@ TEST(timestamp_exhaustion) {
   CHECK_THROWS_CODE(huge.next_id(), Code::Exhausted);
   CHECK_THROWS_CODE(huge.next_id(), Code::Exhausted);
 
-  entity::Generator ok(opts(0, fixed(entity::DEFAULT_EPOCH + limit - 1)));
+  entity::Generator ok(zero_start(opts(0, fixed(entity::DEFAULT_EPOCH + limit - 1))));
   CHECK_EQ(ok.next_id() >> 22, limit - 1);
   // Borrowing past the last millisecond is also exhaustion, never a wrap.
   for (int i = 1; i <= 4095; ++i) ok.next_id();

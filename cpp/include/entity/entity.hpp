@@ -43,9 +43,9 @@
 #endif
 
 #define ENTITY_VERSION_MAJOR 1
-#define ENTITY_VERSION_MINOR 0
+#define ENTITY_VERSION_MINOR 1
 #define ENTITY_VERSION_PATCH 0
-#define ENTITY_VERSION_STRING "1.0.0"
+#define ENTITY_VERSION_STRING "1.1.0"
 
 namespace entity {
 
@@ -324,6 +324,24 @@ inline void random62(char* out, std::size_t n) {
   }
 }
 
+/// SplitMix64: a fast, non-cryptographic PRNG. Sequence starts are not secret,
+/// so this only needs to be quick and independently seeded per generator.
+inline std::uint64_t splitmix64(std::uint64_t& state) noexcept {
+  std::uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+
+/// A 64-bit seed from the secure random source.
+inline std::uint64_t random_seed() {
+  unsigned char buf[8];
+  random_bytes(buf, sizeof(buf));
+  std::uint64_t seed = 0;
+  for (unsigned char b : buf) seed = (seed << 8) | b;
+  return seed;
+}
+
 inline int random_node() { return static_cast<int>(random_source()() & static_cast<unsigned>(MAX_NODE)); }
 
 /// Reads ENTITY_NODE_ID. Unset or empty: nullopt. Otherwise 1-4 ASCII digits <= 1023, or throws.
@@ -389,7 +407,9 @@ inline bool is_valid(std::string_view id, std::optional<std::string_view> prefix
 // --------------------------------------------------------------------------
 
 /// A thread-safe Entity ID generator. Never blocks: on sequence overflow (or a
-/// clock that moves backwards) it borrows the next millisecond.
+/// clock that moves backwards) it borrows the next millisecond. Each new
+/// millisecond starts its sequence at a random value (0-4095), so generators
+/// that share a node rarely collide; a borrowed millisecond starts at 0.
 class Generator {
  public:
   struct Options {
@@ -399,11 +419,15 @@ class Generator {
     std::int64_t epoch = DEFAULT_EPOCH;
     /// Returns the current Unix time in milliseconds. Defaults to system_clock.
     std::function<std::int64_t()> clock;
+    /// Where the sequence starts in each new millisecond; only the low 12 bits
+    /// are used. Defaults to a fast PRNG seeded once from the OS. Mainly for tests.
+    std::function<std::uint32_t()> sequence_start;
   };
 
   Generator() : Generator(Options{}) {}
 
-  explicit Generator(Options options) : epoch_(options.epoch), clock_(std::move(options.clock)) {
+  explicit Generator(Options options)
+      : epoch_(options.epoch), clock_(std::move(options.clock)), start_(std::move(options.sequence_start)) {
     std::optional<int> node = options.node;
     if (!node) node = detail::node_from_env();
     if (!node) node = detail::random_node();
@@ -418,6 +442,7 @@ class Generator {
     }
     node_ = *node;
     node_bits_ = static_cast<std::int64_t>(node_) << SEQUENCE_BITS;
+    if (!start_) rng_ = detail::random_seed();
   }
 
   Generator(const Generator&) = delete;
@@ -434,7 +459,9 @@ class Generator {
     int seq = sequence_ + 1;
     if (now > last_) {
       ts = now;
-      seq = 0;
+      // Called exactly once per new millisecond, and never otherwise.
+      const std::uint64_t start = start_ ? start_() : detail::splitmix64(rng_);
+      seq = static_cast<int>(start & static_cast<std::uint64_t>(MAX_SEQUENCE));
     } else if (seq > MAX_SEQUENCE) {
       ts = last_ + 1;
       seq = 0;
@@ -480,7 +507,9 @@ class Generator {
   std::int64_t node_bits_ = 0;
   std::int64_t epoch_;
   std::function<std::int64_t()> clock_;
+  std::function<std::uint32_t()> start_;
   std::mutex mutex_;
+  std::uint64_t rng_ = 0;  // SplitMix64 state for the default sequence start
   std::int64_t last_ = -1;
   int sequence_ = 0;
 };
