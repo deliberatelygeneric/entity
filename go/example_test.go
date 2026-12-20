@@ -17,7 +17,11 @@ func Example() {
 
 func ExampleNew() {
 	ms := entity.DefaultEpoch + 1000
-	g, err := entity.New(entity.WithNode(7), entity.WithClock(func() int64 { return ms }))
+	g, err := entity.New(
+		entity.WithNode(7),
+		entity.WithClock(func() int64 { return ms }),
+		entity.WithSequenceStart(func() int { return 0 }), // predictable output
+	)
 	if err != nil {
 		panic(err)
 	}

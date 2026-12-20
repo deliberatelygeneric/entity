@@ -32,9 +32,10 @@ type vectorFile struct {
 		Encoded string `json:"encoded"`
 	} `json:"base62"`
 	Generation struct {
-		Node   int      `json:"node"`
-		Clock  []int64  `json:"clock"`
-		Values []string `json:"values"`
+		Node           int      `json:"node"`
+		Clock          []int64  `json:"clock"`
+		SequenceStarts []int    `json:"sequence_starts"`
+		Values         []string `json:"values"`
 	} `json:"generation"`
 }
 
@@ -70,6 +71,15 @@ func mustNew(t testing.TB, opts ...Option) *Generator {
 }
 
 func fixed(ms int64) func() int64 { return func() int64 { return ms } }
+
+// zero is a sequence-start source that always starts at 0.
+func zero() int { return 0 }
+
+// stepping returns a clock that moves on one millisecond per call.
+func stepping() func() int64 {
+	ms := DefaultEpoch
+	return func() int64 { ms++; return ms }
+}
 
 // --------------------------------------------------------------------------
 // Shared cross-language vectors
@@ -155,8 +165,10 @@ func TestBase62Vectors(t *testing.T) {
 
 func TestGenerationVector(t *testing.T) {
 	gen := loadVectors(t).Generation
-	i := 0
-	g := mustNew(t, WithNode(gen.Node), WithClock(func() int64 { i++; return gen.Clock[i-1] }))
+	i, k := 0, 0
+	g := mustNew(t, WithNode(gen.Node),
+		WithClock(func() int64 { i++; return gen.Clock[i-1] }),
+		WithSequenceStart(func() int { k++; return gen.SequenceStarts[k-1] }))
 	for j, want := range gen.Values {
 		v, err := g.NextID()
 		if err != nil {
@@ -165,6 +177,10 @@ func TestGenerationVector(t *testing.T) {
 		if strconv.FormatInt(v, 10) != want {
 			t.Fatalf("value %d = %d, want %s", j, v, want)
 		}
+	}
+	if i != len(gen.Clock) || k != len(gen.SequenceStarts) {
+		t.Fatalf("consumed %d/%d clock ticks and %d/%d sequence starts",
+			i, len(gen.Clock), k, len(gen.SequenceStarts))
 	}
 }
 
@@ -250,7 +266,7 @@ func TestSecretAlphabetIsUniformish(t *testing.T) {
 
 func TestParseFieldsRoundTrip(t *testing.T) {
 	now := DefaultEpoch + 1234567
-	g := mustNew(t, WithNode(77), WithClock(fixed(now)))
+	g := mustNew(t, WithNode(77), WithClock(fixed(now)), WithSequenceStart(zero))
 	id, err := g.Generate("order")
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +290,7 @@ func TestParseFieldsRoundTrip(t *testing.T) {
 }
 
 func TestSequenceIncrementsWithinMillisecond(t *testing.T) {
-	g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)))
+	g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)), WithSequenceStart(zero))
 	for i := 0; i < 10; i++ {
 		v, _ := g.NextID()
 		if int(v)&MaxSequence != i {
@@ -284,7 +300,7 @@ func TestSequenceIncrementsWithinMillisecond(t *testing.T) {
 }
 
 func TestSequenceOverflowBorrowsNextMillisecond(t *testing.T) {
-	g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)))
+	g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)), WithSequenceStart(zero))
 	ids := make([]int64, 4096*3+1)
 	start := time.Now()
 	for i := range ids {
@@ -304,6 +320,109 @@ func TestSequenceOverflowBorrowsNextMillisecond(t *testing.T) {
 	last, _ := g.Parse(s)
 	if last.Timestamp != DefaultEpoch+8 || last.Sequence != 0 {
 		t.Fatalf("last = %+v", last)
+	}
+}
+
+func TestSequenceStartsRandomlyInEachNewMillisecond(t *testing.T) {
+	g := mustNew(t, WithNode(1), WithClock(stepping()))
+	seen := map[int]bool{}
+	lo, hi := MaxSequence, 0
+	for i := 0; i < 4000; i++ {
+		v, err := g.NextID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := int(v) & MaxSequence
+		seen[s] = true
+		lo, hi = min(lo, s), max(hi, s)
+	}
+	// About 2,500 distinct values are expected out of 4,096.
+	if len(seen) <= 2000 || lo >= 200 || hi <= 3900 {
+		t.Fatalf("distinct=%d min=%d max=%d", len(seen), lo, hi)
+	}
+}
+
+func TestSequenceStartDrawnOnlyWhenClockMovesOn(t *testing.T) {
+	calls := 0
+	ms := DefaultEpoch + 1
+	g := mustNew(t, WithNode(1), WithClock(func() int64 { return ms }),
+		WithSequenceStart(func() int { calls++; return 100 }))
+	for i := 0; i < 3; i++ {
+		v, _ := g.NextID()
+		if int(v)&MaxSequence != 100+i {
+			t.Fatalf("seq %d = %d", i, int(v)&MaxSequence)
+		}
+	}
+	ms-- // clock goes backwards: no new draw
+	_, _ = g.NextID()
+	ms += 2 // new millisecond: one new draw
+	_, _ = g.NextID()
+	if calls != 2 {
+		t.Fatalf("start called %d times, want 2", calls)
+	}
+}
+
+func TestBorrowedMillisecondStartsAtZero(t *testing.T) {
+	g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)),
+		WithSequenceStart(func() int { return MaxSequence }))
+	first, _ := g.NextID()
+	borrowed, _ := g.NextID()
+	if first&MaxSequence != MaxSequence || borrowed>>22 != 6 || borrowed&MaxSequence != 0 {
+		t.Fatalf("first=%d borrowed=%d", first, borrowed)
+	}
+}
+
+func TestSequenceStartUsesLow12Bits(t *testing.T) {
+	for in, want := range map[int]int{4096*3 + 42: 42, -1: 4095, -4096: 0, -4095: 1, 1 << 40: 0} {
+		g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)),
+			WithSequenceStart(func() int { return in }))
+		v, err := g.NextID()
+		if err != nil || int(v)&MaxSequence != want || v>>22 != 5 || int(v>>12)&MaxNode != 1 {
+			t.Errorf("start %d: v=%d seq=%d err=%v, want seq %d", in, v, int(v)&MaxSequence, err, want)
+		}
+	}
+}
+
+func TestNilSequenceStartUsesDefault(t *testing.T) {
+	g := mustNew(t, WithNode(1), WithClock(stepping()), WithSequenceStart(nil))
+	seen := map[int64]bool{}
+	for i := 0; i < 100; i++ {
+		v, _ := g.NextID()
+		seen[v&MaxSequence] = true
+	}
+	if len(seen) < 50 {
+		t.Fatalf("only %d distinct starts", len(seen))
+	}
+}
+
+func TestGeneratorsSharingANodeRarelyCollide(t *testing.T) {
+	a := mustNew(t, WithNode(5), WithClock(stepping()))
+	b := mustNew(t, WithNode(5), WithClock(stepping()))
+	same := 0
+	for i := 0; i < 4096*5; i++ {
+		x, _ := a.NextID()
+		y, _ := b.NextID()
+		if x == y {
+			same++
+		}
+	}
+	// About 5 are expected; without random starts all 20,480 would collide.
+	if same >= 30 {
+		t.Fatalf("%d collisions", same)
+	}
+}
+
+func TestEachGeneratorHasItsOwnRandomStream(t *testing.T) {
+	a := mustNew(t, WithNode(1), WithClock(stepping()))
+	b := mustNew(t, WithNode(1), WithClock(stepping()))
+	differ := false
+	for i := 0; i < 50; i++ {
+		x, _ := a.NextID()
+		y, _ := b.NextID()
+		differ = differ || x != y
+	}
+	if !differ {
+		t.Fatal("two generators produced identical streams")
 	}
 }
 
@@ -422,7 +541,7 @@ func TestTimestampExhaustion(t *testing.T) {
 	if _, err := g.NextID(); !errors.Is(err, ErrExhausted) {
 		t.Fatalf("err = %v", err)
 	}
-	ok := mustNew(t, WithNode(0), WithClock(fixed(DefaultEpoch+1<<41-1)))
+	ok := mustNew(t, WithNode(0), WithClock(fixed(DefaultEpoch+1<<41-1)), WithSequenceStart(zero))
 	v, err := ok.NextID()
 	if err != nil || v>>22 != MaxTimestamp {
 		t.Fatalf("v = %d, %v", v, err)

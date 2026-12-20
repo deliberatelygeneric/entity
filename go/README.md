@@ -25,6 +25,10 @@ Use your own generator to choose a node (0-1023), a custom epoch, or a test cloc
 g, err := entity.New(entity.WithNode(5), entity.WithEpoch(ms), entity.WithClock(func() int64 { ... }))
 ```
 
+In each new millisecond the sequence starts at a random value (0-4095) instead of 0, so two generators that share a
+node number only collide if they also draw the same start in the same millisecond (about 1 in 4,096). For predictable
+IDs in tests, pass `entity.WithSequenceStart(func() int { return 0 })`. Only its low 12 bits are used.
+
 If you don't pass a node, the generator reads `ENTITY_NODE_ID`. If that is not set, it picks a random node. An invalid
 `ENTITY_NODE_ID` returns an error and is never silently ignored.
 

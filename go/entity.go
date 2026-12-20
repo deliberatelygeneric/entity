@@ -14,12 +14,17 @@
 // The package-level functions use a lazily created default generator. Create
 // your own with [New] to choose a node, a custom epoch or a test clock.
 //
+// In each new millisecond the sequence starts at a random value (0-4095)
+// rather than 0, so two generators that happen to share a node number only
+// collide if they also draw the same start in the same millisecond.
+//
 // The format is defined by the language-neutral specification at
 // https://github.com/deliberatelygeneric/entity/blob/main/CONTRIBUTING.md#the-entity-standard.
 package entity
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -29,7 +34,7 @@ import (
 )
 
 // Version is the version of this package.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 const (
 	// Alphabet is the base62 alphabet, in ASCII order so that string order
@@ -275,9 +280,13 @@ type Generator struct {
 	epoch int64
 	clock func() int64
 
+	// start, if non-nil, replaces the built-in sequence-start source.
+	start func() int
+
 	mu       sync.Mutex
 	last     int64
 	sequence int64
+	rng      uint64 // SplitMix64 state for the default sequence start
 }
 
 // Option configures a Generator.
@@ -288,6 +297,7 @@ type config struct {
 	nodeSet bool
 	epoch   int64
 	clock   func() int64
+	start   func() int
 }
 
 // WithNode sets the node ID (0-1023). Without it, the ENTITY_NODE_ID
@@ -320,6 +330,19 @@ func WithEpoch(ms int64) Option {
 func WithClock(clock func() int64) Option {
 	return func(c *config) error {
 		c.clock = clock
+		return nil
+	}
+}
+
+// WithSequenceStart sets the function giving the sequence's starting value
+// each time the clock moves on to a new millisecond, mainly for tests (use
+// func() int { return 0 } for predictable IDs). It is called exactly once per
+// new millisecond, under the generator's lock, and only its low 12 bits are
+// used. A nil function selects the default: a fast non-cryptographic PRNG
+// seeded independently for each generator from crypto/rand.
+func WithSequenceStart(start func() int) Option {
+	return func(c *config) error {
+		c.start = start
 		return nil
 	}
 }
@@ -384,7 +407,15 @@ func New(opts ...Option) (*Generator, error) {
 	if c.clock == nil {
 		c.clock = systemClock
 	}
-	return &Generator{node: int64(c.node), epoch: c.epoch, clock: c.clock, last: -1}, nil
+	g := &Generator{node: int64(c.node), epoch: c.epoch, clock: c.clock, start: c.start, last: -1}
+	if c.start == nil {
+		var seed [8]byte
+		if _, err := rand.Read(seed[:]); err != nil {
+			return nil, fmt.Errorf("entity: reading random bytes: %w", err)
+		}
+		g.rng = binary.LittleEndian.Uint64(seed[:])
+	}
+	return g, nil
 }
 
 // Node returns the generator's node ID.
@@ -395,7 +426,7 @@ func (g *Generator) Epoch() int64 { return g.epoch }
 
 // NextID returns the next raw 63-bit integer, ideal for a BIGINT primary key.
 // It never blocks: on sequence overflow or a clock moving backwards, the
-// generator borrows the next millisecond.
+// generator borrows the next millisecond, whose sequence starts at 0.
 func (g *Generator) NextID() (int64, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -406,7 +437,7 @@ func (g *Generator) NextID() (int64, error) {
 	now := clock - g.epoch
 	if now > g.last {
 		g.last = now
-		g.sequence = 0
+		g.sequence = g.nextStart()
 	} else {
 		g.sequence++
 		if g.sequence > MaxSequence {
@@ -418,6 +449,20 @@ func (g *Generator) NextID() (int64, error) {
 		return 0, ErrExhausted
 	}
 	return g.last<<(NodeBits+SequenceBits) | g.node<<SequenceBits | g.sequence, nil
+}
+
+// nextStart returns the sequence start for a new millisecond. The caller must
+// hold g.mu.
+func (g *Generator) nextStart() int64 {
+	if g.start != nil {
+		return int64(g.start()) & MaxSequence
+	}
+	// SplitMix64: fast, well mixed, and needs no allocation.
+	g.rng += 0x9E3779B97F4A7C15
+	z := g.rng
+	z = (z ^ z>>30) * 0xBF58476D1CE4E5B9
+	z = (z ^ z>>27) * 0x94D049BB133111EB
+	return int64(z^z>>31) & MaxSequence
 }
 
 // Generate returns a new ID such as "user_0JEZkG9znAe".
