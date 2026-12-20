@@ -107,22 +107,20 @@ and you can use that first part to look it up in your database. See
 even if you create millions per second or the system clock jumps backwards.
 It carries on from where it was instead of repeating itself.
 
-**Across several processes, it depends on one setting: the node number.**
-Each running copy of your app has a node number from 0 to 1023, and that number
-is written into every ID it makes. Two processes with **different** node
-numbers can never make the same ID. Two processes with the **same** node number
-*can*, if both make an ID in the same millisecond:
+**Across several processes, it depends on the node number.** Each running copy
+of your app has a node number from 0 to 1023, and that number is written into
+every ID it makes.
 
-```python
-a = entityid.Entity(node=5)
-b = entityid.Entity(node=5)   # ⚠️ same node as a
-a.generate("user")  # 'user_09lnvBHUuVU'
-b.generate("user")  # 'user_09lnvBHUuVU'  ← duplicate, if made in the same millisecond
-```
+- **Different node numbers:** the processes can *never* make the same ID.
+- **The same node number:** a duplicate is possible, but unlikely. Both
+  processes would have to make an ID in the same millisecond, *and* their
+  counters would have to start at the same random point. Each millisecond the
+  counter starts somewhere random between 0 and 4,095, so even then the odds
+  are about **1 in 4,096**.
 
 If you don't set a node number, each process picks one at random. That's fine
-for a single server, but the chance that *some* two processes pick the same
-number grows as you add more of them:
+for one server or a few. With many processes, the chance that some two of them
+pick the same number grows:
 
 | Processes running at once | Chance two share a node number |
 |---------------------------|--------------------------------|
@@ -130,8 +128,12 @@ number grows as you add more of them:
 | 10                        | 4.3%                           |
 | 40                        | 54%                            |
 
-**The fix is one environment variable.** Give each process its own number from
-0 to 1023 and duplicates become impossible:
+Sharing a node number doesn't mean you *will* get a duplicate. It means the
+1-in-4,096 chance applies whenever those two processes create IDs in the same
+millisecond. For a busy system, "rare" isn't "never".
+
+**To make duplicates impossible, set one environment variable.** Give each
+process its own number from 0 to 1023:
 
 ```sh
 ENTITY_NODE_ID=7 python app.py
@@ -140,6 +142,12 @@ ENTITY_NODE_ID=7 python app.py
 See [setting node numbers](#set-node-numbers-in-docker-and-kubernetes) for
 Docker and Kubernetes examples. As with any ID, a `PRIMARY KEY` or `UNIQUE`
 constraint in your database is a good last line of defence.
+
+> **Using a pre-forking server** (gunicorn with `--preload`, uWSGI, Celery
+> prefork)? Python re-picks the random node and counter start in each worker
+> after a fork, so workers don't inherit identical generators. A node set with
+> `ENTITY_NODE_ID` is shared by every worker, so for pre-forked workers either
+> leave it unset or create a generator in each worker with its own `node`.
 
 ## Can someone guess an ID?
 
@@ -361,10 +369,15 @@ risk of duplicates.
 
 ### Predictable IDs in tests
 
-Pass your own clock and node and the IDs are the same on every run:
+Pass your own clock, node and counter start and the IDs are the same on every
+run:
 
 ```python
-ids = entityid.Entity(node=1, clock=lambda: 1767225600000)  # 2026-01-01T00:00:00Z
+ids = entityid.Entity(
+    node=1,
+    clock=lambda: 1767225600000,   # always 2026-01-01T00:00:00Z
+    sequence_start=lambda: 0,      # counter starts at 0 instead of a random point
+)
 
 ids.generate("user")  # 'user_09lnvBHUqFE'
 ids.generate("user")  # 'user_09lnvBHUqFF'
@@ -377,7 +390,7 @@ ids.generate("user")  # 'user_09lnvBHUqFG'
 ```ts
 import { Entity } from "entityid";
 
-const ids = new Entity({ node: 1, clock: () => 1767225600000 });
+const ids = new Entity({ node: 1, clock: () => 1767225600000, sequenceStart: () => 0 });
 ids.generate("user"); // "user_09lnvBHUqFE"
 ```
 </details>
@@ -528,7 +541,7 @@ ids.generate("order");
 include(FetchContent)
 FetchContent_Declare(entity
   GIT_REPOSITORY https://github.com/deliberatelygeneric/entity
-  GIT_TAG v1.0.0
+  GIT_TAG v1.1.0
   SOURCE_SUBDIR cpp)
 FetchContent_MakeAvailable(entity)
 target_link_libraries(app PRIVATE entity::entity)
@@ -557,7 +570,7 @@ ids.generate("order");
 <dependency>
   <groupId>io.github.deliberatelygeneric</groupId>
   <artifactId>entityid</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
 </dependency>
 ```
 </details>
@@ -575,7 +588,9 @@ Every ID is one 63-bit number, written as 11 characters:
 - **Node:** keeps different processes apart
   ([why it matters](#can-two-ids-ever-be-the-same)).
 - **Counter:** up to 4,096 IDs per millisecond per process, about 4 million per
-  second.
+  second. Each new millisecond it starts at a random point, which makes
+  [duplicates](#can-two-ids-ever-be-the-same) far less likely when two
+  processes share a node, and hides how many IDs you make each millisecond.
 
 The number is written in **base62** (`0-9`, `A-Z`, `a-z`) and always padded to
 11 characters, so sorting the text gives the same order as sorting the numbers.
