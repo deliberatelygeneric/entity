@@ -1,0 +1,23 @@
+[package]
+name = "entityid"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.70"
+license = "Apache-2.0"
+description = "A pragmatic, friendly and efficient unique identifier: prefixed, k-sortable, 63-bit IDs like user_0JEZkG9znAe"
+repository = "https://github.com/deliberatelygeneric/entity"
+homepage = "https://github.com/deliberatelygeneric/entity"
+documentation = "https://docs.rs/entityid"
+readme = "README.md"
+keywords = ["id", "uuid", "identifier", "unique", "base62"]
+categories = ["data-structures", "encoding"]
+include = ["src/**", "tests/**", "examples/**", "Cargo.toml", "README.md", "LICENSE*"]
+
+[lib]
+name = "entityid"
+
+[dependencies]
+getrandom = "0.3"
+
+[dev-dependencies]
+serde_json = "1"
