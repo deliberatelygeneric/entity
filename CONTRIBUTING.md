@@ -132,16 +132,22 @@ Entity follows [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html).
 every language. See [CHANGELOG.md](CHANGELOG.md) for what counts as major,
 minor and patch.
 
-To cut a release, a maintainer:
+Releases are automatic. To cut one, a maintainer:
 
-1. moves the `[Unreleased]` entries in `CHANGELOG.md` under the new version,
-2. bumps the version in `python/pyproject.toml`, `python/src/entityid/__init__.py`,
-   `node/package.json` (and the `VERSION` export), `rust/Cargo.toml`, `java/pom.xml`,
-   the `ENTITY_VERSION_*` macros in `cpp/include/entity/entity.hpp`, the
-   `project(... VERSION ...)` call in `cpp/CMakeLists.txt` and `Version` in `go/entity.go`,
-3. commits `chore(release): X.Y.Z`,
-4. tags it `vX.Y.Z` **and** `go/vX.Y.Z` (Go needs the folder-prefixed tag to
-   find the module in `go/`), then pushes the tags.
+1. moves the `[Unreleased]` entries in `CHANGELOG.md` under the right headings
+   (the bump below dates them),
+2. runs `python3 scripts/version.py bump X.Y.Z`, which updates the version in
+   every package and doc at once,
+3. commits `chore(release): X.Y.Z` and pushes to `main`.
+
+The [release workflow](.github/workflows/release.yml) then runs the full test
+suite, tags `vX.Y.Z` and `go/vX.Y.Z`, and publishes to npm, PyPI, crates.io,
+Maven Central and GitHub Packages, then creates a GitHub Release from the
+changelog. A registry that already has the version is skipped, so a failed
+release can be finished with **Actions → Release → Run workflow**.
+
+`python3 scripts/version.py` on its own prints the version and fails if any
+package disagrees.
 
 ## Changing the standard
 
