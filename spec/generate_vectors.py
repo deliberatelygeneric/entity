@@ -1,0 +1,154 @@
+"""Regenerate spec/vectors.json from the Python reference implementation.
+
+Usage: python3 spec/generate_vectors.py
+"""
+
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "python", "src"))
+
+import entityid  # noqa: E402
+from entityid import DEFAULT_EPOCH, MAX_VALUE, encode, parse  # noqa: E402
+
+
+def compose(ts: int, node: int, seq: int) -> int:
+    return (ts << 22) | (node << 12) | seq
+
+
+cases = [
+    ("user", compose(0, 0, 0)),
+    ("user", compose(0, 0, 1)),
+    ("user", compose(1, 0, 0)),
+    ("acct", compose(1, 1, 1)),
+    ("org", compose(31_536_000_000, 7, 42)),
+    ("sk_live", compose(123_456_789, 1023, 4095)),
+    ("a", compose((1 << 41) - 1, 1023, 4095)),
+    ("x9", compose(86_400_000, 512, 2048)),
+    ("invoice_line", 1),
+    ("abcdefghijklmnopqrstuvwxyz012345", compose(60_000, 3, 3)),
+    ("v2_api_key", 61),
+    ("v2_api_key", 62),
+    ("v2_api_key", 3843),
+    ("v2_api_key", 3844),
+]
+
+valid = []
+for prefix, value in cases:
+    id_ = encode(prefix, value)
+    p = parse(id_)
+    valid.append(
+        {
+            "id": id_,
+            "prefix": prefix,
+            "value": str(value),
+            "timestamp": p.timestamp,
+            "node": p.node,
+            "sequence": p.sequence,
+            "secret": False,
+        }
+    )
+
+# Secret IDs: a fixed (non-random) secret part, so parsing is reproducible.
+for prefix, value, tail in [
+    ("sk", compose(5_000, 9, 9), "0123456789ABCDEFGHIJKL"),
+    ("sk_test", compose(10, 1, 2), "zzzzzzzzzzzzzzzzzzzzzz"),
+]:
+    id_ = f"{encode(prefix, value)}{tail}"
+    p = parse(id_)
+    assert p.secret
+    valid.append(
+        {
+            "id": id_,
+            "prefix": prefix,
+            "value": str(value),
+            "timestamp": p.timestamp,
+            "node": p.node,
+            "sequence": p.sequence,
+            "secret": True,
+        }
+    )
+
+base = encode("user", 0)[5:]
+invalid = [
+    "",
+    "user",
+    "user_",
+    "_00000000000",
+    "user00000000000",
+    "User_00000000000",
+    "1user_00000000000",
+    "us-er_00000000000",
+    "user__00000000000",
+    "_user_00000000000",
+    "user_0000000000",
+    "user_000000000000",
+    "user_0000000000-",
+    "user_0000000000_",
+    "user_0000000000=",
+    "user_00000 00000",
+    "user_AzL8n0Y58m8",
+    "user_zzzzzzzzzzz",
+    "user_LygHa16AHYF",
+    "user_" + base + "0123456789ABCDEFGHIJK",
+    "user_" + base + "0123456789ABCDEFGHIJKLM",
+    "user_" + base + "0123456789ABCDEFGHIJK-",
+    "abcdefghijklmnopqrstuvwxyz0123456_00000000000",
+    "user_0000000000\u00e9",
+    "\u00fcser_00000000000",
+]
+for s in invalid:
+    try:
+        parse(s)
+    except entityid.EntityError:
+        continue
+    raise SystemExit(f"expected invalid: {s!r}")
+
+invalid_prefixes = [
+    "",
+    "User",
+    "USER",
+    "1user",
+    "_user",
+    "user_",
+    "us__er",
+    "us-er",
+    "us er",
+    "us.er",
+    "abcdefghijklmnopqrstuvwxyz0123456",
+    "\u00fcser",
+]
+
+base62 = [
+    {"value": str(v), "encoded": encode("x", v)[2:]}
+    for v in [0, 1, 9, 10, 35, 36, 61, 62, 3843, 3844, 2**32, 2**53 - 1, 2**53, 2**62, MAX_VALUE]
+]
+
+# Generator behaviour: a scripted clock (Unix ms) and the values it must yield.
+E = DEFAULT_EPOCH
+clock = [E + 10, E + 10, E + 10, E + 9, E + 5, E + 11, E + 12, E + 12, E + 100]
+ticks = iter(clock)
+g = entityid.Entity(node=5, clock=lambda: next(ticks))
+generation = {
+    "node": 5,
+    "clock": clock,
+    "values": [str(g.next_id()) for _ in clock],
+}
+
+doc = {
+    "version": 1,
+    "epoch": DEFAULT_EPOCH,
+    "max_value": str(MAX_VALUE),
+    "valid": valid,
+    "invalid": invalid,
+    "invalid_prefixes": invalid_prefixes,
+    "base62": base62,
+    "generation": generation,
+}
+
+with open(os.path.join(HERE, "vectors.json"), "w", encoding="utf-8") as f:
+    json.dump(doc, f, indent=2, ensure_ascii=True)
+    f.write("\n")
+print(f"wrote {len(valid)} valid, {len(invalid)} invalid, {len(base62)} base62 vectors")

@@ -1,0 +1,279 @@
+{
+  "version": 1,
+  "epoch": 1735689600000,
+  "max_value": "9223372036854775807",
+  "valid": [
+    {
+      "id": "user_00000000000",
+      "prefix": "user",
+      "value": "0",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 0,
+      "secret": false
+    },
+    {
+      "id": "user_00000000001",
+      "prefix": "user",
+      "value": "1",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 1,
+      "secret": false
+    },
+    {
+      "id": "user_0000000Hb84",
+      "prefix": "user",
+      "value": "4194304",
+      "timestamp": 1735689600001,
+      "node": 0,
+      "sequence": 0,
+      "secret": false
+    },
+    {
+      "id": "acct_0000000HcC9",
+      "prefix": "acct",
+      "value": "4198401",
+      "timestamp": 1735689600001,
+      "node": 1,
+      "sequence": 1,
+      "secret": false
+    },
+    {
+      "id": "org_09lnvBHUweI",
+      "prefix": "org",
+      "value": "132271570944028714",
+      "timestamp": 1767225600000,
+      "node": 7,
+      "sequence": 42,
+      "secret": false
+    },
+    {
+      "id": "sk_live_002N2QacLOB",
+      "prefix": "sk_live",
+      "value": "517815308124159",
+      "timestamp": 1735813056789,
+      "node": 1023,
+      "sequence": 4095,
+      "secret": false
+    },
+    {
+      "id": "a_AzL8n0Y58m7",
+      "prefix": "a",
+      "value": "9223372036854775807",
+      "timestamp": 3934712855551,
+      "node": 1023,
+      "sequence": 4095,
+      "secret": false
+    },
+    {
+      "id": "x9_001eu2a1vXc",
+      "prefix": "x9",
+      "value": "362387867699200",
+      "timestamp": 1735776000000,
+      "node": 512,
+      "sequence": 2048,
+      "secret": false
+    },
+    {
+      "id": "invoice_line_00000000001",
+      "prefix": "invoice_line",
+      "value": "1",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 1,
+      "secret": false
+    },
+    {
+      "id": "abcdefghijklmnopqrstuvwxyz012345_00004QhANZD",
+      "prefix": "abcdefghijklmnopqrstuvwxyz012345",
+      "value": "251658252291",
+      "timestamp": 1735689660000,
+      "node": 3,
+      "sequence": 3,
+      "secret": false
+    },
+    {
+      "id": "v2_api_key_0000000000z",
+      "prefix": "v2_api_key",
+      "value": "61",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 61,
+      "secret": false
+    },
+    {
+      "id": "v2_api_key_00000000010",
+      "prefix": "v2_api_key",
+      "value": "62",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 62,
+      "secret": false
+    },
+    {
+      "id": "v2_api_key_000000000zz",
+      "prefix": "v2_api_key",
+      "value": "3843",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 3843,
+      "secret": false
+    },
+    {
+      "id": "v2_api_key_00000000100",
+      "prefix": "v2_api_key",
+      "value": "3844",
+      "timestamp": 1735689600000,
+      "node": 0,
+      "sequence": 3844,
+      "secret": false
+    },
+    {
+      "id": "sk_00000MtGVxJ0123456789ABCDEFGHIJKL",
+      "prefix": "sk",
+      "value": "20971556873",
+      "timestamp": 1735689605000,
+      "node": 9,
+      "sequence": 9,
+      "secret": true
+    },
+    {
+      "id": "sk_test_0000002q0Mkzzzzzzzzzzzzzzzzzzzzzz",
+      "prefix": "sk_test",
+      "value": "41947138",
+      "timestamp": 1735689600010,
+      "node": 1,
+      "sequence": 2,
+      "secret": true
+    }
+  ],
+  "invalid": [
+    "",
+    "user",
+    "user_",
+    "_00000000000",
+    "user00000000000",
+    "User_00000000000",
+    "1user_00000000000",
+    "us-er_00000000000",
+    "user__00000000000",
+    "_user_00000000000",
+    "user_0000000000",
+    "user_000000000000",
+    "user_0000000000-",
+    "user_0000000000_",
+    "user_0000000000=",
+    "user_00000 00000",
+    "user_AzL8n0Y58m8",
+    "user_zzzzzzzzzzz",
+    "user_LygHa16AHYF",
+    "user_000000000000123456789ABCDEFGHIJK",
+    "user_000000000000123456789ABCDEFGHIJKLM",
+    "user_000000000000123456789ABCDEFGHIJK-",
+    "abcdefghijklmnopqrstuvwxyz0123456_00000000000",
+    "user_0000000000\u00e9",
+    "\u00fcser_00000000000"
+  ],
+  "invalid_prefixes": [
+    "",
+    "User",
+    "USER",
+    "1user",
+    "_user",
+    "user_",
+    "us__er",
+    "us-er",
+    "us er",
+    "us.er",
+    "abcdefghijklmnopqrstuvwxyz0123456",
+    "\u00fcser"
+  ],
+  "base62": [
+    {
+      "value": "0",
+      "encoded": "00000000000"
+    },
+    {
+      "value": "1",
+      "encoded": "00000000001"
+    },
+    {
+      "value": "9",
+      "encoded": "00000000009"
+    },
+    {
+      "value": "10",
+      "encoded": "0000000000A"
+    },
+    {
+      "value": "35",
+      "encoded": "0000000000Z"
+    },
+    {
+      "value": "36",
+      "encoded": "0000000000a"
+    },
+    {
+      "value": "61",
+      "encoded": "0000000000z"
+    },
+    {
+      "value": "62",
+      "encoded": "00000000010"
+    },
+    {
+      "value": "3843",
+      "encoded": "000000000zz"
+    },
+    {
+      "value": "3844",
+      "encoded": "00000000100"
+    },
+    {
+      "value": "4294967296",
+      "encoded": "000004gfFC4"
+    },
+    {
+      "value": "9007199254740991",
+      "encoded": "00fFgnDxSe7"
+    },
+    {
+      "value": "9007199254740992",
+      "encoded": "00fFgnDxSe8"
+    },
+    {
+      "value": "4611686018427387904",
+      "encoded": "5UfZOVH2ZO4"
+    },
+    {
+      "value": "9223372036854775807",
+      "encoded": "AzL8n0Y58m7"
+    }
+  ],
+  "generation": {
+    "node": 5,
+    "clock": [
+      1735689600010,
+      1735689600010,
+      1735689600010,
+      1735689600009,
+      1735689600005,
+      1735689600011,
+      1735689600012,
+      1735689600012,
+      1735689600100
+    ],
+    "values": [
+      "41963520",
+      "41963521",
+      "41963522",
+      "41963523",
+      "41963524",
+      "46157824",
+      "50352128",
+      "50352129",
+      "419450880"
+    ]
+  }
+}
