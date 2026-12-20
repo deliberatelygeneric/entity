@@ -1,0 +1,287 @@
+"""🧬 Entity — pragmatic, friendly and efficient unique identifiers.
+
+>>> import entityid
+>>> entityid.generate("user")          # doctest: +SKIP
+'user_0JEZkG9znAe'
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets as _secrets
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable, Optional
+
+__all__ = [
+    "ALPHABET",
+    "DEFAULT_EPOCH",
+    "Entity",
+    "EntityError",
+    "Parsed",
+    "encode",
+    "generate",
+    "is_valid",
+    "next_id",
+    "parse",
+    "secret",
+]
+
+__version__ = "1.0.0"
+
+ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+DEFAULT_EPOCH = 1_735_689_600_000  # 2025-01-01T00:00:00Z in Unix milliseconds
+
+TIMESTAMP_BITS = 41
+NODE_BITS = 10
+SEQUENCE_BITS = 12
+MAX_TIMESTAMP = (1 << TIMESTAMP_BITS) - 1
+MAX_NODE = (1 << NODE_BITS) - 1
+MAX_SEQUENCE = (1 << SEQUENCE_BITS) - 1
+MAX_VALUE = (1 << 63) - 1
+
+BODY_LENGTH = 11
+SECRET_LENGTH = 22
+MAX_PREFIX_LENGTH = 32
+
+_PREFIX_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+_INDEX = {c: i for i, c in enumerate(ALPHABET)}
+
+
+class EntityError(ValueError):
+    """Raised for invalid prefixes, malformed IDs and generator failures."""
+
+
+@dataclass(frozen=True)
+class Parsed:
+    """The decoded parts of an Entity ID."""
+
+    prefix: str
+    value: int
+    timestamp: int  # Unix milliseconds
+    node: int
+    sequence: int
+    secret: bool
+
+    @property
+    def datetime(self) -> datetime:
+        """Creation time as a timezone-aware UTC datetime."""
+        return datetime.fromtimestamp(self.timestamp / 1000, tz=timezone.utc)
+
+
+# --------------------------------------------------------------------------- #
+# Encoding helpers
+# --------------------------------------------------------------------------- #
+
+
+def _check_prefix(prefix: str) -> None:
+    if (
+        not isinstance(prefix, str)
+        or not 0 < len(prefix) <= MAX_PREFIX_LENGTH
+        or _PREFIX_RE.fullmatch(prefix) is None
+    ):
+        raise EntityError(f"invalid prefix: {prefix!r}")
+
+
+def _encode62(value: int) -> str:
+    chars = ["0"] * BODY_LENGTH
+    i = BODY_LENGTH
+    while value:
+        value, rem = divmod(value, 62)
+        i -= 1
+        chars[i] = ALPHABET[rem]
+    return "".join(chars)
+
+
+def _decode62(body: str) -> int:
+    value = 0
+    for c in body:
+        digit = _INDEX.get(c)
+        if digit is None:
+            raise EntityError("invalid character in ID")
+        value = value * 62 + digit
+    if value > MAX_VALUE:
+        raise EntityError("ID value overflows 63 bits")
+    return value
+
+
+def _random62(length: int) -> str:
+    out = []
+    while len(out) < length:
+        for b in _secrets.token_bytes(length + 8):
+            if b < 248:  # 248 = 62 * 4: rejection sampling avoids modulo bias
+                out.append(ALPHABET[b % 62])
+                if len(out) == length:
+                    break
+    return "".join(out)
+
+
+def encode(prefix: str, value: int) -> str:
+    """Render a stored 63-bit integer as an Entity ID string."""
+    _check_prefix(prefix)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_VALUE:
+        raise EntityError(f"value out of range: {value!r}")
+    return f"{prefix}_{_encode62(value)}"
+
+
+def _parse(id: str, epoch: int) -> Parsed:
+    if not isinstance(id, str):
+        raise EntityError("ID must be a string")
+    prefix, sep, body = id.rpartition("_")
+    if not sep:
+        raise EntityError("missing prefix separator in ID")
+    _check_prefix(prefix)
+    if len(body) == BODY_LENGTH:
+        is_secret = False
+    elif len(body) == BODY_LENGTH + SECRET_LENGTH:
+        is_secret = True
+        if any(c not in _INDEX for c in body[BODY_LENGTH:]):
+            raise EntityError("invalid secret part in ID")
+    else:
+        raise EntityError("invalid ID length")
+    value = _decode62(body[:BODY_LENGTH])
+    return Parsed(
+        prefix=prefix,
+        value=value,
+        timestamp=(value >> (NODE_BITS + SEQUENCE_BITS)) + epoch,
+        node=(value >> SEQUENCE_BITS) & MAX_NODE,
+        sequence=value & MAX_SEQUENCE,
+        secret=is_secret,
+    )
+
+
+def _node_from_env() -> Optional[int]:
+    raw = os.environ.get("ENTITY_NODE_ID")
+    if raw is None or raw == "":
+        return None
+    if re.fullmatch(r"[0-9]{1,4}", raw) is None or int(raw) > MAX_NODE:
+        raise EntityError(f"ENTITY_NODE_ID must be an integer 0-{MAX_NODE}, got {raw!r}")
+    return int(raw)
+
+
+# --------------------------------------------------------------------------- #
+# Generator
+# --------------------------------------------------------------------------- #
+
+
+class Entity:
+    """A thread-safe Entity ID generator.
+
+    :param node: 0-1023. Defaults to ``$ENTITY_NODE_ID`` or a random value.
+    :param epoch: Custom epoch in Unix milliseconds.
+    :param clock: Callable returning the current Unix time in milliseconds.
+    """
+
+    __slots__ = ("node", "epoch", "_clock", "_last", "_sequence", "_lock")
+
+    def __init__(
+        self,
+        node: Optional[int] = None,
+        epoch: int = DEFAULT_EPOCH,
+        clock: Optional[Callable[[], int]] = None,
+    ) -> None:
+        if node is None:
+            node = _node_from_env()
+        if node is None:
+            node = _secrets.randbelow(MAX_NODE + 1)
+        if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= MAX_NODE:
+            raise EntityError(f"node must be an integer 0-{MAX_NODE}, got {node!r}")
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise EntityError(f"epoch must be a non-negative integer, got {epoch!r}")
+        self.node = node
+        self.epoch = epoch
+        self._clock = clock or (lambda: time.time_ns() // 1_000_000)
+        self._last = -1
+        self._sequence = 0
+        self._lock = threading.Lock()
+
+    def next_id(self) -> int:
+        """Return the next raw 63-bit integer (ideal for a BIGINT primary key)."""
+        with self._lock:
+            now = self._clock() - self.epoch
+            if now < 0:
+                raise EntityError("clock is before the epoch")
+            if now > self._last:
+                self._last = now
+                self._sequence = 0
+            else:
+                self._sequence += 1
+                if self._sequence > MAX_SEQUENCE:
+                    self._last += 1
+                    self._sequence = 0
+            if self._last > MAX_TIMESTAMP:
+                raise EntityError("timestamp space exhausted for this epoch")
+            return (self._last << 22) | (self.node << 12) | self._sequence
+
+    def generate(self, prefix: str) -> str:
+        """Return a new ID such as ``user_0JEZkG9znAe``."""
+        _check_prefix(prefix)
+        return f"{prefix}_{_encode62(self.next_id())}"
+
+    def secret(self, prefix: str) -> str:
+        """Return a new ID with 22 extra random characters (~131 bits)."""
+        _check_prefix(prefix)
+        return f"{prefix}_{_encode62(self.next_id())}{_random62(SECRET_LENGTH)}"
+
+    def parse(self, id: str) -> Parsed:
+        """Decode an ID using this generator's epoch."""
+        return _parse(id, self.epoch)
+
+    def is_valid(self, id: str, prefix: Optional[str] = None) -> bool:
+        try:
+            parsed = self.parse(id)
+        except EntityError:
+            return False
+        return prefix is None or parsed.prefix == prefix
+
+    def __repr__(self) -> str:
+        return f"Entity(node={self.node}, epoch={self.epoch})"
+
+
+# --------------------------------------------------------------------------- #
+# Module-level convenience API
+# --------------------------------------------------------------------------- #
+
+_default: Optional[Entity] = None
+_default_lock = threading.Lock()
+
+
+def _gen() -> Entity:
+    global _default
+    if _default is None:
+        with _default_lock:
+            if _default is None:
+                _default = Entity()
+    return _default
+
+
+def generate(prefix: str) -> str:
+    """Return a new ID from the default generator."""
+    return _gen().generate(prefix)
+
+
+def secret(prefix: str) -> str:
+    """Return a new secret ID from the default generator."""
+    return _gen().secret(prefix)
+
+
+def next_id() -> int:
+    """Return a new raw integer from the default generator."""
+    return _gen().next_id()
+
+
+def parse(id: str) -> Parsed:
+    """Decode an ID using the default epoch."""
+    return _parse(id, DEFAULT_EPOCH)
+
+
+def is_valid(id: str, prefix: Optional[str] = None) -> bool:
+    """Return whether ``id`` is well-formed (and has ``prefix``, if given)."""
+    try:
+        parsed = parse(id)
+    except EntityError:
+        return False
+    return prefix is None or parsed.prefix == prefix

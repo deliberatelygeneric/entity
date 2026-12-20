@@ -1,0 +1,222 @@
+import json
+import pathlib
+import threading
+from datetime import datetime, timezone
+
+import pytest
+
+import entityid
+from entityid import DEFAULT_EPOCH, MAX_VALUE, Entity, EntityError
+
+VECTORS = json.loads(
+    (pathlib.Path(__file__).resolve().parents[2] / "spec" / "vectors.json").read_text()
+)
+
+
+# --------------------------------------------------------------------------- #
+# Shared cross-language vectors
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("v", VECTORS["valid"], ids=lambda v: v["id"])
+def test_valid_vectors_parse(v):
+    p = entityid.parse(v["id"])
+    assert p.prefix == v["prefix"]
+    assert p.value == int(v["value"])
+    assert p.timestamp == v["timestamp"]
+    assert p.node == v["node"]
+    assert p.sequence == v["sequence"]
+    assert p.secret == v["secret"]
+    assert entityid.is_valid(v["id"])
+    assert entityid.is_valid(v["id"], v["prefix"])
+    assert not entityid.is_valid(v["id"], "other")
+
+
+@pytest.mark.parametrize("v", [v for v in VECTORS["valid"] if not v["secret"]], ids=lambda v: v["id"])
+def test_valid_vectors_encode(v):
+    assert entityid.encode(v["prefix"], int(v["value"])) == v["id"]
+
+
+@pytest.mark.parametrize("s", VECTORS["invalid"])
+def test_invalid_vectors(s):
+    with pytest.raises(EntityError):
+        entityid.parse(s)
+    assert not entityid.is_valid(s)
+
+
+@pytest.mark.parametrize("prefix", VECTORS["invalid_prefixes"])
+def test_invalid_prefixes(prefix):
+    g = Entity(node=0)
+    with pytest.raises(EntityError):
+        g.generate(prefix)
+    with pytest.raises(EntityError):
+        g.secret(prefix)
+    with pytest.raises(EntityError):
+        entityid.encode(prefix, 1)
+
+
+@pytest.mark.parametrize("v", VECTORS["base62"], ids=lambda v: v["value"])
+def test_base62_vectors(v):
+    assert entityid.encode("x", int(v["value"])) == "x_" + v["encoded"]
+    assert entityid.parse("x_" + v["encoded"]).value == int(v["value"])
+
+
+def test_generation_vector():
+    gen = VECTORS["generation"]
+    ticks = iter(gen["clock"])
+    g = Entity(node=gen["node"], clock=lambda: next(ticks))
+    assert [str(g.next_id()) for _ in gen["clock"]] == gen["values"]
+
+
+# --------------------------------------------------------------------------- #
+# Generator behaviour
+# --------------------------------------------------------------------------- #
+
+
+def fixed(ms):
+    return lambda: ms
+
+
+def test_generate_shape():
+    id_ = entityid.generate("user")
+    prefix, body = id_.rsplit("_", 1)
+    assert prefix == "user"
+    assert len(body) == 11
+    assert all(c in entityid.ALPHABET for c in body)
+
+
+def test_secret_shape_and_randomness():
+    a, b = entityid.secret("sk_live"), entityid.secret("sk_live")
+    assert a != b
+    assert len(a) == len("sk_live_") + 33
+    p = entityid.parse(a)
+    assert p.prefix == "sk_live" and p.secret
+    assert a[-22:] != b[-22:]
+
+
+def test_secret_alphabet_is_uniformish():
+    counts = dict.fromkeys(entityid.ALPHABET, 0)
+    for _ in range(3000):
+        for c in entityid.secret("k")[-22:]:
+            counts[c] += 1
+    expected = 3000 * 22 / 62
+    assert all(0.8 * expected < n < 1.2 * expected for n in counts.values())
+
+
+def test_parse_fields_roundtrip():
+    now = DEFAULT_EPOCH + 1234567
+    g = Entity(node=77, clock=fixed(now))
+    p = g.parse(g.generate("order"))
+    assert (p.prefix, p.timestamp, p.node, p.sequence, p.secret) == ("order", now, 77, 0, False)
+    assert p.datetime == datetime.fromtimestamp(now / 1000, tz=timezone.utc)
+
+
+def test_sequence_increments_within_millisecond():
+    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5))
+    seqs = [g.next_id() & 4095 for _ in range(10)]
+    assert seqs == list(range(10))
+
+
+def test_sequence_overflow_borrows_next_millisecond_without_blocking():
+    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5))
+    ids = [g.next_id() for _ in range(4096 * 3 + 1)]
+    assert ids == sorted(ids) and len(set(ids)) == len(ids)
+    last = g.parse(entityid.encode("x", ids[-1]))
+    assert last.timestamp == DEFAULT_EPOCH + 8 and last.sequence == 0
+
+
+def test_strictly_monotonic_and_sortable_strings():
+    g = Entity(node=3)
+    ids = [g.generate("evt") for _ in range(20000)]
+    assert len(set(ids)) == len(ids)
+    assert ids == sorted(ids)
+
+
+def test_thread_safety():
+    g = Entity(node=9)
+    out, lock = [], threading.Lock()
+
+    def work():
+        local = [g.next_id() for _ in range(5000)]
+        with lock:
+            out.extend(local)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(set(out)) == 40000
+
+
+def test_custom_epoch():
+    epoch = 1_600_000_000_000
+    g = Entity(node=0, epoch=epoch, clock=fixed(epoch + 42))
+    id_ = g.generate("u")
+    assert g.parse(id_).timestamp == epoch + 42
+    assert entityid.parse(id_).timestamp == DEFAULT_EPOCH + 42  # default epoch differs
+
+
+def test_clock_before_epoch():
+    g = Entity(node=0, clock=fixed(DEFAULT_EPOCH - 1))
+    with pytest.raises(EntityError):
+        g.next_id()
+
+
+def test_timestamp_exhaustion():
+    g = Entity(node=0, clock=fixed(DEFAULT_EPOCH + (1 << 41)))
+    with pytest.raises(EntityError):
+        g.next_id()
+    ok = Entity(node=0, clock=fixed(DEFAULT_EPOCH + (1 << 41) - 1))
+    assert ok.next_id() >> 22 == (1 << 41) - 1
+
+
+@pytest.mark.parametrize("node", [-1, 1024, 1.5, "1", True])
+def test_bad_node(node):
+    with pytest.raises(EntityError):
+        Entity(node=node)
+
+
+@pytest.mark.parametrize("epoch", [-1, 1.0, "0", None])
+def test_bad_epoch(epoch):
+    with pytest.raises(EntityError):
+        Entity(node=0, epoch=epoch)
+
+
+def test_node_from_env(monkeypatch):
+    monkeypatch.setenv("ENTITY_NODE_ID", "321")
+    assert Entity().node == 321
+    assert Entity(node=4).node == 4  # explicit wins
+
+
+@pytest.mark.parametrize("raw", ["1024", "-1", "abc", "1.5", "\u00b2"])
+def test_bad_node_env(monkeypatch, raw):
+    monkeypatch.setenv("ENTITY_NODE_ID", raw)
+    with pytest.raises(EntityError):
+        Entity()
+
+
+def test_random_node_in_range(monkeypatch):
+    monkeypatch.delenv("ENTITY_NODE_ID", raising=False)
+    assert all(0 <= Entity().node <= 1023 for _ in range(100))
+
+
+@pytest.mark.parametrize("value", [-1, MAX_VALUE + 1, 1.0, "1", True])
+def test_encode_rejects_bad_values(value):
+    with pytest.raises(EntityError):
+        entityid.encode("x", value)
+
+
+def test_parse_rejects_non_string():
+    with pytest.raises(EntityError):
+        entityid.parse(123)  # type: ignore[arg-type]
+    assert not entityid.is_valid(None)  # type: ignore[arg-type]
+
+
+def test_next_id_fits_signed_bigint():
+    v = entityid.next_id()
+    assert 0 < v <= MAX_VALUE
+
+
+def test_error_is_value_error():
+    assert issubclass(EntityError, ValueError)
