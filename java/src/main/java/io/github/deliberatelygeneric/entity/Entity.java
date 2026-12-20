@@ -2,6 +2,7 @@ package io.github.deliberatelygeneric.entity;
 
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -21,6 +22,10 @@ import java.util.function.LongSupplier;
  * integer made of a 41-bit millisecond timestamp, a 10-bit node and a 12-bit sequence. Generation
  * never blocks: if more than 4096 IDs are requested within one millisecond, or the wall clock moves
  * backwards, the generator borrows the next millisecond.
+ *
+ * <p>Each new millisecond the sequence starts at a random value 0-4095 instead of 0, so two
+ * generators that accidentally share a node collide only about 1 time in 4096 rather than always.
+ * Borrowed milliseconds start at 0.
  */
 public final class Entity {
 
@@ -45,10 +50,14 @@ public final class Entity {
   private final long epoch;
   private final LongSupplier clock;
   private final long nodeBits;
+  // Custom sequence-start source, or null for the built-in SplitMix64 stream below.
+  private final IntSupplier start;
 
   // Guarded by "this".
   private long last = -1;
   private long sequence;
+  // SplitMix64 state for the default sequence start, seeded once per generator from SecureRandom.
+  private long rngState;
 
   /**
    * Creates a generator with the default epoch, the node from {@code ENTITY_NODE_ID} (or a random
@@ -81,6 +90,22 @@ public final class Entity {
     this.epoch = b.epoch;
     this.clock = b.clock;
     this.nodeBits = (long) n << Codec.SEQUENCE_BITS;
+    this.start = b.sequenceStart;
+    if (start == null) {
+      this.rngState = Codec.random().nextLong();
+    }
+  }
+
+  /** Where the sequence starts in a new millisecond (0-4095). Caller holds the lock. */
+  private long nextStart() {
+    if (start != null) {
+      return start.getAsInt() & Codec.MAX_SEQUENCE;
+    }
+    // SplitMix64: fast, statistically solid, and not meant to be secret.
+    long z = (rngState += 0x9E3779B97F4A7C15L);
+    z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+    z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+    return (z ^ (z >>> 31)) & Codec.MAX_SEQUENCE;
   }
 
   /** Same as {@code new Entity()}. */
@@ -139,7 +164,7 @@ public final class Entity {
       }
       if (now > last) {
         last = now;
-        sequence = 0;
+        sequence = nextStart();
       } else if (++sequence > Codec.MAX_SEQUENCE) {
         last++;
         sequence = 0;
@@ -206,6 +231,7 @@ public final class Entity {
     private long epoch = DEFAULT_EPOCH;
     private LongSupplier clock = SYSTEM_CLOCK;
     private Function<String, String> env = System::getenv;
+    private IntSupplier sequenceStart;
 
     private Builder() {}
 
@@ -224,6 +250,17 @@ public final class Entity {
     /** Source of the current Unix time in milliseconds. Defaults to the system clock. */
     public Builder clock(LongSupplier clock) {
       this.clock = Objects.requireNonNull(clock, "clock");
+      return this;
+    }
+
+    /**
+     * Source of the sequence start used whenever the clock moves on to a new millisecond. Called
+     * exactly once per new millisecond, under the generator's lock; only the low 12 bits are used.
+     * {@code null} (the default) means a fast random stream seeded once per generator from {@link
+     * java.security.SecureRandom}. Mainly useful in tests, e.g. {@code sequenceStart(() -> 0)}.
+     */
+    public Builder sequenceStart(IntSupplier sequenceStart) {
+      this.sequenceStart = sequenceStart;
       return this;
     }
 

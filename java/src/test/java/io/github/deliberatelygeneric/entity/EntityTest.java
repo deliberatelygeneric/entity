@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,6 +29,14 @@ class EntityTest {
 
   private static LongSupplier fixed(long ms) {
     return () -> ms;
+  }
+
+  private static final IntSupplier ZERO = () -> 0;
+
+  /** A clock that advances one millisecond per call. */
+  private static LongSupplier steppingClock() {
+    long[] now = {DEFAULT_EPOCH};
+    return () -> ++now[0];
   }
 
   private static Function<String, String> env(String value) {
@@ -93,7 +102,7 @@ class EntityTest {
   @Test
   void parseFieldsRoundTrip() {
     long now = DEFAULT_EPOCH + 1234567;
-    Entity g = Entity.builder().node(77).clock(fixed(now)).build();
+    Entity g = Entity.builder().node(77).clock(fixed(now)).sequenceStart(ZERO).build();
     Parsed p = g.parse(g.generate("order"));
     assertEquals("order", p.prefix());
     assertEquals(now, p.timestamp());
@@ -123,7 +132,7 @@ class EntityTest {
 
   @Test
   void sequenceIncrementsWithinMillisecond() {
-    Entity g = Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).build();
+    Entity g = Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).sequenceStart(ZERO).build();
     for (int i = 0; i < 10; i++) {
       assertEquals(i, g.nextId() & 4095);
     }
@@ -131,7 +140,7 @@ class EntityTest {
 
   @Test
   void sequenceOverflowBorrowsNextMillisecondWithoutBlocking() {
-    Entity g = Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).build();
+    Entity g = Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).sequenceStart(ZERO).build();
     int n = 4096 * 3 + 1;
     long prev = -1;
     long start = System.nanoTime();
@@ -145,6 +154,108 @@ class EntityTest {
     Parsed p = g.parse(Entities.encode("x", last));
     assertEquals(DEFAULT_EPOCH + 8, p.timestamp());
     assertEquals(0, p.sequence());
+  }
+
+  @Test
+  void sequenceStartsRandomlyInEachNewMillisecond() {
+    Entity g = Entity.builder().node(1).clock(steppingClock()).build();
+    Set<Long> distinct = new HashSet<>();
+    long min = Long.MAX_VALUE;
+    long max = Long.MIN_VALUE;
+    for (int i = 0; i < 4000; i++) {
+      long s = g.nextId() & 4095;
+      distinct.add(s);
+      min = Math.min(min, s);
+      max = Math.max(max, s);
+    }
+    assertTrue(distinct.size() > 2000, "~2,500 distinct expected, got " + distinct.size());
+    assertTrue(min < 200 && max > 3900, "min " + min + ", max " + max);
+  }
+
+  @Test
+  void sequenceStartIsDrawnOnlyWhenTheClockMovesOn() {
+    int[] calls = {0};
+    long[] now = {DEFAULT_EPOCH + 1};
+    Entity g =
+        Entity.builder()
+            .node(1)
+            .clock(() -> now[0])
+            .sequenceStart(
+                () -> {
+                  calls[0]++;
+                  return 100;
+                })
+            .build();
+    assertEquals(100, g.nextId() & 4095);
+    assertEquals(101, g.nextId() & 4095);
+    assertEquals(102, g.nextId() & 4095);
+    now[0] -= 1; // clock goes backwards: no new draw
+    g.nextId();
+    now[0] += 2; // new millisecond: one new draw
+    g.nextId();
+    assertEquals(2, calls[0]);
+  }
+
+  @Test
+  void borrowedMillisecondStartsAtZero() {
+    Entity g =
+        Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).sequenceStart(() -> 4095).build();
+    long first = g.nextId();
+    long borrowed = g.nextId();
+    assertEquals(4095, first & 4095);
+    assertEquals(6, borrowed >> 22);
+    assertEquals(0, borrowed & 4095);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {4096 * 3 + 42, -4096 + 42, Integer.MIN_VALUE + 42})
+  void sequenceStartUsesLow12Bits(int raw) {
+    Entity g =
+        Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).sequenceStart(() -> raw).build();
+    assertEquals(42, g.nextId() & 4095);
+  }
+
+  @Test
+  void negativeSequenceStartIsMasked() {
+    Entity g =
+        Entity.builder().node(1).clock(fixed(DEFAULT_EPOCH + 5)).sequenceStart(() -> -1).build();
+    long v = g.nextId();
+    assertEquals(4095, v & 4095);
+    assertEquals(1, (v >> 12) & 1023);
+    assertEquals(5, v >> 22);
+  }
+
+  @Test
+  void nullSequenceStartMeansDefault() {
+    Entity g = Entity.builder().node(1).sequenceStart(null).build();
+    assertTrue(g.nextId() >= 0);
+  }
+
+  @Test
+  void generatorsSharingANodeRarelyCollide() {
+    Entity a = Entity.builder().node(5).clock(steppingClock()).build();
+    Entity b = Entity.builder().node(5).clock(steppingClock()).build();
+    int same = 0;
+    for (int i = 0; i < 4096 * 5; i++) {
+      if (a.nextId() == b.nextId()) {
+        same++;
+      }
+    }
+    // ~5 expected; without random starts all 20,480 would collide.
+    assertTrue(same < 30, same + " collisions");
+  }
+
+  @Test
+  void eachGeneratorHasItsOwnRandomStream() {
+    Entity a = Entity.builder().node(1).clock(steppingClock()).build();
+    Entity b = Entity.builder().node(1).clock(steppingClock()).build();
+    List<Long> as = new ArrayList<>();
+    List<Long> bs = new ArrayList<>();
+    for (int i = 0; i < 50; i++) {
+      as.add(a.nextId());
+      bs.add(b.nextId());
+    }
+    assertNotEquals(as, bs);
   }
 
   @Test
@@ -233,7 +344,11 @@ class EntityTest {
   @Test
   void exhaustionBySequenceOverflowAtLastMillisecond() {
     Entity g =
-        Entity.builder().node(1023).clock(fixed(DEFAULT_EPOCH + (1L << 41) - 1)).build();
+        Entity.builder()
+            .node(1023)
+            .clock(fixed(DEFAULT_EPOCH + (1L << 41) - 1))
+            .sequenceStart(ZERO)
+            .build();
     long v = 0;
     for (int i = 0; i < 4096; i++) {
       v = g.nextId();

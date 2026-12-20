@@ -12,7 +12,7 @@ Runs on Java 11+, with no runtime dependencies.
 <dependency>
   <groupId>io.github.deliberatelygeneric</groupId>
   <artifactId>entityid</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
 </dependency>
 ```
 
@@ -35,9 +35,16 @@ Entity ids = Entity.builder()
     .node(5)                                 // 0-1023, default: $ENTITY_NODE_ID or random
     .epoch(1_735_689_600_000L)               // Unix ms, default 2025-01-01T00:00:00Z
     .clock(System::currentTimeMillis)        // injectable for tests
+    .sequenceStart(() -> 0)                  // tests only; default: random 0-4095 per new ms
     .build();
 ids.generate("order");
 ```
+
+Each new millisecond the 12-bit sequence starts at a random value instead of 0, so two generators
+that accidentally share a node collide only about 1 time in 4,096 rather than always. The default
+source is a SplitMix64 stream seeded once per generator from `SecureRandom`, so it costs a few
+nanoseconds. Pass `sequenceStart(...)` only to make tests reproducible (`null` restores the default;
+only the low 12 bits are used).
 
 `Entity` instance methods (`nextId`, `generate`, `secret`, `parse`, `isValid`) mirror the static
 `Entities` helpers; `parse` on an instance uses that instance's epoch.

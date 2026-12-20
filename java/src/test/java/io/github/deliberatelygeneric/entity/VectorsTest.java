@@ -121,7 +121,13 @@ class VectorsTest {
   void generationVector() {
     JsonNode gen = VECTORS.get("generation");
     Iterator<JsonNode> ticks = gen.get("clock").iterator();
-    Entity g = Entity.builder().node(gen.get("node").asInt()).clock(() -> ticks.next().asLong()).build();
+    Iterator<JsonNode> starts = gen.get("sequence_starts").iterator();
+    Entity g =
+        Entity.builder()
+            .node(gen.get("node").asInt())
+            .clock(() -> ticks.next().asLong())
+            .sequenceStart(() -> starts.next().asInt())
+            .build();
     List<String> expected = new ArrayList<>();
     gen.get("values").forEach(n -> expected.add(n.asText()));
     List<String> actual = new ArrayList<>();
@@ -130,5 +136,6 @@ class VectorsTest {
     }
     assertEquals(expected, actual);
     assertFalse(ticks.hasNext());
+    assertFalse(starts.hasNext(), "each start drawn exactly once per new millisecond");
   }
 }
