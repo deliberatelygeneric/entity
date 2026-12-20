@@ -55,7 +55,7 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Language   | Install                                                       |
 |------------|---------------------------------------------------------------|
 | Python     | `pip install entityid`                                        |
-| Node / TS  | `npm install entityid`                                        |
+| Node / TS  | `npm install @deliberatelygeneric/entityid`                                        |
 | Go         | `go get github.com/deliberatelygeneric/entity/go`             |
 | Rust       | `cargo add entityid`                                          |
 | C++17      | header-only: [CMake `FetchContent`](cpp/) or copy [`entity.hpp`](cpp/include/entity/entity.hpp) |
@@ -220,7 +220,7 @@ def get_user(user_id: str):
 <summary>TypeScript</summary>
 
 ```ts
-import { isValid, parse } from "entityid";
+import { isValid, parse } from "@deliberatelygeneric/entityid";
 
 app.get("/users/:id", async (req, res) => {
   if (!isValid(req.params.id, "user")) return res.status(404).send("No such user");
@@ -280,7 +280,7 @@ doesn't leak how much of a hash matched.
 
 ```ts
 import { createHash, timingSafeEqual } from "node:crypto";
-import { isValid, parse, secret } from "entityid";
+import { isValid, parse, secret } from "@deliberatelygeneric/entityid";
 
 const hashKey = (key: string) => createHash("sha256").update(key).digest();
 
@@ -388,7 +388,7 @@ ids.generate("user")  # 'user_09lnvBHUqFG'
 <summary>TypeScript</summary>
 
 ```ts
-import { Entity } from "entityid";
+import { Entity } from "@deliberatelygeneric/entityid";
 
 const ids = new Entity({ node: 1, clock: () => 1767225600000, sequenceStart: () => 0 });
 ids.generate("user"); // "user_09lnvBHUqFE"
@@ -453,7 +453,7 @@ ids = entityid.Entity(node=7)                   # your own generator
 <summary><b>TypeScript / Node</b></summary>
 
 ```ts
-import { generate, secret, nextId, encode, parse, isValid, Entity, EntityError } from "entityid";
+import { generate, secret, nextId, encode, parse, isValid, Entity, EntityError } from "@deliberatelygeneric/entityid";
 
 generate("user");                    // "user_0JEZkG9znAe"
 secret("api_key");                   // "api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1"

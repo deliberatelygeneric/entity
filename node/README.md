@@ -1,14 +1,14 @@
-# entityid (Node.js / TypeScript)
+# @deliberatelygeneric/entityid (Node.js / TypeScript)
 
 🧬 The JavaScript and TypeScript implementation of Entity: pragmatic, friendly and efficient unique identifiers.
 The format, guarantees and other languages are covered in the [main README](https://github.com/deliberatelygeneric/entity#readme).
 
 ```sh
-npm install entityid
+npm install @deliberatelygeneric/entityid
 ```
 
 ```ts
-import { generate, secret, nextId, parse, isValid, encode, Entity } from "entityid";
+import { generate, secret, nextId, parse, isValid, encode, Entity } from "@deliberatelygeneric/entityid";
 
 generate("user");          // "user_0JEZkG9znAe"     sortable, 11-char body
 secret("api_key");         // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"

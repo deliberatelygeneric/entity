@@ -49,7 +49,7 @@ spec/
   vectors.json         shared test vectors (generated, do not edit by hand)
   generate_vectors.py  regenerates vectors.json from the Python reference
 python/                reference implementation   (PyPI: entityid)
-node/                  TypeScript, ESM + CJS       (npm: entityid)
+node/                  TypeScript, ESM + CJS       (npm: @deliberatelygeneric/entityid)
 go/                    Go                          (github.com/deliberatelygeneric/entity/go)
 rust/                  Rust                        (crates.io: entityid)
 cpp/                   header-only C++17           (CMake: entity::entity)

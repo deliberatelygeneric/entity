@@ -14,18 +14,18 @@ function check(mod) {
 }
 
 test("ESM entry point loads via the exports map", async () => {
-  check(await import("entityid"));
+  check(await import("@deliberatelygeneric/entityid"));
 });
 
 test("CJS entry point loads via the exports map", () => {
-  const cjs = require("entityid");
+  const cjs = require("@deliberatelygeneric/entityid");
   check(cjs);
-  assert.ok(require.resolve("entityid").endsWith("dist/cjs/index.js".replaceAll("/", require("node:path").sep)));
+  assert.ok(require.resolve("@deliberatelygeneric/entityid").endsWith("dist/cjs/index.js".replaceAll("/", require("node:path").sep)));
 });
 
 test("ESM and CJS builds agree", async () => {
-  const esm = await import("entityid");
-  const cjs = require("entityid");
+  const esm = await import("@deliberatelygeneric/entityid");
+  const cjs = require("@deliberatelygeneric/entityid");
   assert.notEqual(esm.Entity, cjs.Entity); // genuinely separate builds
   const g1 = new esm.Entity({ node: 9, clock: () => esm.DEFAULT_EPOCH + 123, sequenceStart: () => 0 });
   const g2 = new cjs.Entity({ node: 9, clock: () => cjs.DEFAULT_EPOCH + 123, sequenceStart: () => 0 });
@@ -33,5 +33,5 @@ test("ESM and CJS builds agree", async () => {
 });
 
 test("package version matches VERSION", () => {
-  assert.equal(require("entityid/package.json").version, require("entityid").VERSION);
+  assert.equal(require("@deliberatelygeneric/entityid/package.json").version, require("@deliberatelygeneric/entityid").VERSION);
 });

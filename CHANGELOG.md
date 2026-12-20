@@ -17,6 +17,11 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+### Changed
+
+- npm: the package is published as `@deliberatelygeneric/entityid`, because
+  npm doesn't allow the unscoped name `entityid`.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

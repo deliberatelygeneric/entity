@@ -2,7 +2,7 @@
  * Entity: pragmatic, friendly and efficient unique identifiers.
  *
  * ```ts
- * import { generate } from "entityid";
+ * import { generate } from "@deliberatelygeneric/entityid";
  * generate("user"); // "user_0JEZkG9znAe"
  * ```
  *
