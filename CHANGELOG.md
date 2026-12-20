@@ -17,6 +17,11 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+### Changed
+
+- Python: the minimum supported version is now 3.10. Python 3.9 reached end of
+  life in October 2025 and can no longer be tested on current CI runners.
+
 ## [1.0.0] - 2026-12-20
 
 ### Added

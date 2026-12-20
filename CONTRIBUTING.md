@@ -65,7 +65,7 @@ You only need the toolchain for the language you're changing. CI runs them all.
 
 | Language | Requirements      | Test command                                                   |
 |----------|-------------------|----------------------------------------------------------------|
-| Python   | Python 3.9+       | `cd python && pip install -e '.[test]' && pytest`              |
+| Python   | Python 3.10+      | `cd python && pip install -e '.[test]' && pytest`              |
 | Node     | Node 20+          | `cd node && npm ci && npm test`                                |
 | Go       | Go 1.21+          | `cd go && go vet ./... && go test -race ./...`                 |
 | Rust     | Rust 1.70+        | `cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
