@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "module": "NodeNext", "moduleResolution": "NodeNext", "target": "ES2022", "strict": true, "noEmit": true, "types": [] },
+  "files": ["types.ts", "types-cjs.cts"]
+}

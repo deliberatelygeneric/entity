@@ -1,0 +1,37 @@
+# entityid (Node.js / TypeScript)
+
+🧬 The JavaScript and TypeScript implementation of Entity: pragmatic, friendly and efficient unique identifiers.
+The format, guarantees and other languages are covered in the [main README](https://github.com/deliberatelygeneric/entity#readme).
+
+```sh
+npm install entityid
+```
+
+```ts
+import { generate, secret, nextId, parse, isValid, encode, Entity } from "entityid";
+
+generate("user");          // "user_0JEZkG9znAe"     sortable, 11-char body
+secret("sk_live");         // "sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
+nextId();                  // 132271570944028714n    for a BIGINT primary key
+encode("user", 132271570944028714n); // render a stored integer
+
+parse("org_09lnvBHUweI");
+// { prefix: "org", value: 132271570944028714n, timestamp: 1767225600000,
+//   node: 7, sequence: 42, secret: false, date: 2026-01-01T00:00:00.000Z }
+
+isValid("user_0JEZkG9znAe", "user"); // true
+
+// Your own generator: fixed node, custom epoch or a custom clock.
+const ids = new Entity({ node: 7, epoch: Date.UTC(2024, 0, 1) });
+ids.generate("order");
+```
+
+- Zero dependencies, ships ESM and CommonJS with type declarations.
+- Works in Node.js 20+ and modern browsers (uses `crypto.getRandomValues`).
+- The node ID comes from the `node` option, else `ENTITY_NODE_ID`, else a random value.
+  Each worker thread loads its own module instance, so give workers distinct nodes.
+- Every error is an `EntityError`.
+
+`npm test` builds and runs the test suite (including the shared spec vectors); `npm run bench` prints throughput.
+
+Licensed under the Apache License 2.0.

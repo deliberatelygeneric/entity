@@ -1,0 +1,407 @@
+/**
+ * Entity: pragmatic, friendly and efficient unique identifiers.
+ *
+ * ```ts
+ * import { generate } from "entityid";
+ * generate("user"); // "user_0JEZkG9znAe"
+ * ```
+ *
+ * Internally the 63-bit value is handled as plain numbers (a 41-bit timestamp
+ * and a 22-bit node/sequence word) so the hot paths never touch BigInt. A
+ * BigInt is only built when a caller asks for the raw value.
+ *
+ * @packageDocumentation
+ */
+
+export const VERSION = "1.0.0";
+
+/** The base62 alphabet, in ASCII order so string order equals numeric order. */
+export const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** 2025-01-01T00:00:00Z in Unix milliseconds. */
+export const DEFAULT_EPOCH = 1_735_689_600_000;
+
+/** The largest valid value, 2^63 - 1. */
+export const MAX_VALUE = 0x7fff_ffff_ffff_ffffn;
+
+const MAX_TIMESTAMP = 2 ** 41 - 1;
+const MAX_NODE = 1023;
+const MAX_SEQUENCE = 4095;
+const LOW = 4_194_304; // 2^22: the node + sequence word
+const BODY_LENGTH = 11;
+const SECRET_LENGTH = 22;
+const MAX_PREFIX_LENGTH = 32;
+const D4 = 62 ** 4; // 14_776_336
+const D2 = 62 * 62; // 3_844
+
+/** Thrown for invalid prefixes, malformed IDs and generator failures. */
+export class EntityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EntityError";
+  }
+}
+
+/** The decoded parts of an Entity ID. */
+export interface Parsed {
+  prefix: string;
+  /** The raw 63-bit integer. */
+  value: bigint;
+  /** Creation time in Unix milliseconds. */
+  timestamp: number;
+  node: number;
+  sequence: number;
+  /** Whether the ID carries a 22-character random secret. */
+  secret: boolean;
+  /** Creation time as a Date. */
+  date: Date;
+}
+
+export interface EntityOptions {
+  /** 0-1023. Defaults to `ENTITY_NODE_ID` or a random value. */
+  node?: number;
+  /** Custom epoch in Unix milliseconds. Defaults to {@link DEFAULT_EPOCH}. */
+  epoch?: number;
+  /** Returns the current Unix time in milliseconds. Defaults to `Date.now`. */
+  clock?: () => number;
+}
+
+// --------------------------------------------------------------------------- //
+// Lookup tables
+// --------------------------------------------------------------------------- //
+
+/** Two-character base62 strings for 0..3843. */
+const PAIRS: string[] = new Array(D2);
+for (let i = 0; i < D2; i++) PAIRS[i] = ALPHABET[(i / 62) | 0] + ALPHABET[i % 62];
+
+/** ASCII code -> digit, or -1. */
+const INDEX = new Int8Array(128).fill(-1);
+for (let i = 0; i < 62; i++) INDEX[ALPHABET.charCodeAt(i)] = i;
+
+/** Byte -> base62 char for bytes < 248, else "" (rejected). */
+const BYTE_CHARS: string[] = new Array(256);
+for (let i = 0; i < 256; i++) BYTE_CHARS[i] = i < 248 ? ALPHABET[i % 62] : "";
+
+// --------------------------------------------------------------------------- //
+// Encoding helpers
+// --------------------------------------------------------------------------- //
+
+let lastPrefix = "";
+
+function checkPrefix(prefix: unknown): asserts prefix is string {
+  if (prefix === lastPrefix && prefix !== "") return;
+  if (!isValidPrefix(prefix)) throw new EntityError(`invalid prefix: ${JSON.stringify(prefix)}`);
+  lastPrefix = prefix;
+}
+
+/** `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 1-32 characters. */
+function isValidPrefix(prefix: unknown): prefix is string {
+  if (typeof prefix !== "string") return false;
+  const n = prefix.length;
+  if (n === 0 || n > MAX_PREFIX_LENGTH) return false;
+  let c = prefix.charCodeAt(0);
+  if (c < 97 || c > 122) return false;
+  let underscore = false;
+  for (let i = 1; i < n; i++) {
+    c = prefix.charCodeAt(i);
+    if (c === 95) {
+      if (underscore) return false;
+      underscore = true;
+    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) {
+      underscore = false;
+    } else {
+      return false;
+    }
+  }
+  return !underscore;
+}
+
+/**
+ * Base62-encode `ts * 2^22 + low` (ts < 2^41, low < 2^22) to 11 characters.
+ * The value is held as three base-2^22 limbs and long-divided by 62^4, so every
+ * intermediate stays far below 2^53.
+ */
+function encodeParts(ts: number, low: number): string {
+  let a = Math.floor(ts / LOW); // top 19 bits
+  let b = ts - a * LOW; // middle 22 bits
+  let c = low; // bottom 22 bits
+
+  // First division by 62^4 -> r0 (last 4 digits).
+  let qa = Math.floor(a / D4);
+  let t = (a - qa * D4) * LOW + b;
+  let qb = Math.floor(t / D4);
+  t = (t - qb * D4) * LOW + c;
+  let qc = Math.floor(t / D4);
+  const r0 = t - qc * D4;
+
+  // Second division -> r1 (middle 4 digits).
+  a = qa;
+  b = qb;
+  c = qc;
+  qa = Math.floor(a / D4);
+  t = (a - qa * D4) * LOW + b;
+  qb = Math.floor(t / D4);
+  t = (t - qb * D4) * LOW + c;
+  qc = Math.floor(t / D4);
+  const r1 = t - qc * D4;
+
+  // The remaining quotient is < 62^3 (qa is always 0 here).
+  const q = qb * LOW + qc;
+  const q1 = Math.floor(q / D2);
+  const h1 = Math.floor(r1 / D2);
+  const h0 = Math.floor(r0 / D2);
+  return (
+    ALPHABET[q1] +
+    PAIRS[q - q1 * D2] +
+    PAIRS[h1] +
+    PAIRS[r1 - h1 * D2] +
+    PAIRS[h0] +
+    PAIRS[r0 - h0 * D2]
+  );
+}
+
+function digit(s: string, i: number): number {
+  const c = s.charCodeAt(i);
+  const d = c < 128 ? INDEX[c] : -1;
+  if (d < 0) throw new EntityError("invalid character in ID");
+  return d;
+}
+
+function chunk4(s: string, i: number): number {
+  return ((digit(s, i) * 62 + digit(s, i + 1)) * 62 + digit(s, i + 2)) * 62 + digit(s, i + 3);
+}
+
+// Secure random bytes, pooled to amortise the cost of getRandomValues.
+type RandomSource = { getRandomValues<T extends ArrayBufferView>(array: T): T };
+let rng: RandomSource | undefined;
+const POOL_SIZE = 4096;
+const pool = new Uint8Array(POOL_SIZE);
+let poolPos = POOL_SIZE;
+
+function randomSource(): RandomSource {
+  if (rng) return rng;
+  const g = globalThis as { crypto?: RandomSource };
+  if (g.crypto && typeof g.crypto.getRandomValues === "function") return (rng = g.crypto);
+  throw new EntityError("no secure random source (globalThis.crypto.getRandomValues) available");
+}
+
+function randomByte(): number {
+  if (poolPos === POOL_SIZE) {
+    randomSource().getRandomValues(pool);
+    poolPos = 0;
+  }
+  return pool[poolPos++];
+}
+
+function random62(length: number): string {
+  let out = "";
+  while (out.length < length) out += BYTE_CHARS[randomByte()]; // 248 = 62 * 4: no modulo bias
+  return out;
+}
+
+/** Render a stored 63-bit integer as an Entity ID string. */
+export function encode(prefix: string, value: bigint | number): string {
+  checkPrefix(prefix);
+  let ts: number;
+  let low: number;
+  if (typeof value === "bigint") {
+    if (value < 0n || value > MAX_VALUE) throw new EntityError(`value out of range: ${value}`);
+    ts = Number(value >> 22n);
+    low = Number(value & 0x3fffffn);
+  } else if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    ts = Math.floor(value / LOW);
+    low = value - ts * LOW;
+  } else {
+    throw new EntityError(`value out of range: ${String(value)}`);
+  }
+  return prefix + "_" + encodeParts(ts, low);
+}
+
+function parseWith(id: unknown, epoch: number): Parsed {
+  if (typeof id !== "string") throw new EntityError("ID must be a string");
+  const sep = id.lastIndexOf("_");
+  if (sep < 0) throw new EntityError("missing prefix separator in ID");
+  const prefix = id.slice(0, sep);
+  if (!isValidPrefix(prefix)) throw new EntityError(`invalid prefix: ${JSON.stringify(prefix)}`);
+  const start = sep + 1;
+  const len = id.length - start;
+  let secret: boolean;
+  if (len === BODY_LENGTH) {
+    secret = false;
+  } else if (len === BODY_LENGTH + SECRET_LENGTH) {
+    secret = true;
+    for (let i = start + BODY_LENGTH; i < id.length; i++) {
+      const c = id.charCodeAt(i);
+      if (c >= 128 || INDEX[c] < 0) throw new EntityError("invalid secret part in ID");
+    }
+  } else {
+    throw new EntityError("invalid ID length");
+  }
+
+  // value = (top3 * 62^4 + mid4) * 62^4 + low4
+  const top = (digit(id, start) * 62 + digit(id, start + 1)) * 62 + digit(id, start + 2);
+  const hi = top * D4 + chunk4(id, start + 3); // < 2^40
+  const r0 = chunk4(id, start + 7);
+  const hiHigh = Math.floor(hi / LOW);
+  const lo = (hi - hiHigh * LOW) * D4 + r0; // < 2^46
+  const carry = Math.floor(lo / LOW);
+  const low = lo - carry * LOW; // node + sequence
+  const ts = hiHigh * D4 + carry; // value >> 22
+  if (ts > MAX_TIMESTAMP) throw new EntityError("ID value overflows 63 bits");
+
+  const timestamp = ts + epoch;
+  return {
+    prefix,
+    value: (BigInt(ts) << 22n) | BigInt(low),
+    timestamp,
+    node: low >>> 12,
+    sequence: low & MAX_SEQUENCE,
+    secret,
+    date: new Date(timestamp),
+  };
+}
+
+function nodeFromEnv(): number | undefined {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  const raw = proc && proc.env ? proc.env.ENTITY_NODE_ID : undefined;
+  if (raw === undefined || raw === "") return undefined;
+  if (!/^[0-9]{1,4}$/.test(raw) || Number(raw) > MAX_NODE) {
+    throw new EntityError(`ENTITY_NODE_ID must be an integer 0-${MAX_NODE}, got ${JSON.stringify(raw)}`);
+  }
+  return Number(raw);
+}
+
+function randomNode(): number {
+  const buf = new Uint16Array(1);
+  randomSource().getRandomValues(buf);
+  return buf[0] & MAX_NODE;
+}
+
+// --------------------------------------------------------------------------- //
+// Generator
+// --------------------------------------------------------------------------- //
+
+/** An Entity ID generator. Generation is synchronous, so it is always atomic. */
+export class Entity {
+  readonly node: number;
+  readonly epoch: number;
+  #clock: () => number;
+  #last = -1;
+  #sequence = 0;
+  #low: number;
+
+  constructor(opts: EntityOptions = {}) {
+    let node = opts.node;
+    if (node === undefined) node = nodeFromEnv();
+    if (node === undefined) node = randomNode();
+    if (typeof node !== "number" || !Number.isInteger(node) || node < 0 || node > MAX_NODE) {
+      throw new EntityError(`node must be an integer 0-${MAX_NODE}, got ${String(node)}`);
+    }
+    const epoch = opts.epoch === undefined ? DEFAULT_EPOCH : opts.epoch;
+    if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
+      throw new EntityError(`epoch must be a non-negative integer, got ${String(epoch)}`);
+    }
+    const clock = opts.clock === undefined ? Date.now : opts.clock;
+    if (typeof clock !== "function") throw new EntityError("clock must be a function");
+    this.node = node;
+    this.epoch = epoch;
+    this.#clock = clock;
+    this.#low = node * 4096;
+  }
+
+  /** Advance the state; afterwards the ID is (#last, #low + #sequence). */
+  #advance(): void {
+    const now = Math.floor(this.#clock()) - this.epoch;
+    if (!(now >= 0)) {
+      throw new EntityError(now < 0 ? "clock is before the epoch" : "clock returned a non-number");
+    }
+    if (now > this.#last) {
+      this.#last = now;
+      this.#sequence = 0;
+    } else if (++this.#sequence > MAX_SEQUENCE) {
+      this.#last += 1;
+      this.#sequence = 0;
+    }
+    if (this.#last > MAX_TIMESTAMP) throw new EntityError("timestamp space exhausted for this epoch");
+  }
+
+  /** Return the next raw 63-bit integer (ideal for a BIGINT primary key). */
+  nextId(): bigint {
+    this.#advance();
+    return (BigInt(this.#last) << 22n) | BigInt(this.#low + this.#sequence);
+  }
+
+  /** Return a new ID such as `user_0JEZkG9znAe`. */
+  generate(prefix: string): string {
+    checkPrefix(prefix);
+    this.#advance();
+    return prefix + "_" + encodeParts(this.#last, this.#low + this.#sequence);
+  }
+
+  /** Return a new ID with 22 extra random characters (~131 bits). */
+  secret(prefix: string): string {
+    checkPrefix(prefix);
+    this.#advance();
+    return prefix + "_" + encodeParts(this.#last, this.#low + this.#sequence) + random62(SECRET_LENGTH);
+  }
+
+  /** Decode an ID using this generator's epoch. */
+  parse(id: string): Parsed {
+    return parseWith(id, this.epoch);
+  }
+
+  /** Whether `id` is well-formed (and has `prefix`, if given). */
+  isValid(id: string, prefix?: string): boolean {
+    return validWith(id, prefix, this.epoch);
+  }
+
+  toString(): string {
+    return `Entity(node=${this.node}, epoch=${this.epoch})`;
+  }
+}
+
+function validWith(id: unknown, prefix: string | undefined, epoch: number): boolean {
+  let parsed: Parsed;
+  try {
+    parsed = parseWith(id, epoch);
+  } catch (err) {
+    if (err instanceof EntityError) return false;
+    throw err;
+  }
+  return prefix === undefined || parsed.prefix === prefix;
+}
+
+// --------------------------------------------------------------------------- //
+// Module-level convenience API
+// --------------------------------------------------------------------------- //
+
+let defaultGenerator: Entity | undefined;
+
+function gen(): Entity {
+  return defaultGenerator || (defaultGenerator = new Entity());
+}
+
+/** Return a new ID from the default generator. */
+export function generate(prefix: string): string {
+  return gen().generate(prefix);
+}
+
+/** Return a new secret ID from the default generator. */
+export function secret(prefix: string): string {
+  return gen().secret(prefix);
+}
+
+/** Return a new raw integer from the default generator. */
+export function nextId(): bigint {
+  return gen().nextId();
+}
+
+/** Decode an ID using the default epoch. */
+export function parse(id: string): Parsed {
+  return parseWith(id, DEFAULT_EPOCH);
+}
+
+/** Whether `id` is well-formed (and has `prefix`, if given). */
+export function isValid(id: string, prefix?: string): boolean {
+  return validWith(id, prefix, DEFAULT_EPOCH);
+}
