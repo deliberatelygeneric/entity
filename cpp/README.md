@@ -1,0 +1,75 @@
+# Entity for C++
+
+Header-only C++17 port of [Entity](https://github.com/deliberatelygeneric/entity): pragmatic, friendly and efficient unique identifiers. It has no dependencies and is thread-safe. See the [main README](https://github.com/deliberatelygeneric/entity) and [the Entity standard](https://github.com/deliberatelygeneric/entity/blob/main/CONTRIBUTING.md#the-entity-standard) for the format.
+
+```cpp
+#include <entity/entity.hpp>
+
+std::string id  = entity::generate("user");     // "user_0JEZkG9znAe"
+std::string key = entity::secret("sk_live");    // "sk_live_0JEZkG9znAe" + 22 random chars
+std::int64_t pk = entity::next_id();            // raw 63-bit value for a BIGINT column
+
+entity::Parsed p = entity::parse(id);           // prefix, value, timestamp, node, sequence, secret
+auto when = p.time_point();                     // std::chrono::system_clock::time_point
+bool ok   = entity::is_valid(id, "user");       // noexcept
+std::string again = entity::encode("user", pk); // render a stored integer
+```
+
+### Custom generators
+
+```cpp
+entity::Generator::Options opts;
+opts.node  = 7;                    // 0-1023; default: $ENTITY_NODE_ID, else random
+opts.epoch = 1735689600000;        // Unix ms; default 2025-01-01T00:00:00Z
+opts.clock = [] { return my_ms(); };  // optional, for tests
+entity::Generator gen(opts);
+```
+
+Errors are thrown as `entity::Error` (derived from `std::invalid_argument`). Call `code()` to get an
+`entity::Error::Code`: `InvalidPrefix`, `InvalidId`, `InvalidNode`, `InvalidEpoch`,
+`ClockBeforeEpoch` or `Exhausted`.
+
+Secrets come from `std::random_device`, one per thread. With libstdc++ on Linux it reads the kernel
+CSPRNG through `/dev/urandom`, which is the same source as `getrandom(2)`. libc++ uses
+`/dev/urandom` or `arc4random`, and MSVC uses `rand_s`.
+
+## Install
+
+### CMake FetchContent (CMake 3.18+)
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(entity
+  GIT_REPOSITORY https://github.com/deliberatelygeneric/entity.git
+  GIT_TAG        main            # pin a release tag or commit
+  SOURCE_SUBDIR  cpp)
+FetchContent_MakeAvailable(entity)
+
+target_link_libraries(my_app PRIVATE entity::entity)
+```
+
+`add_subdirectory(path/to/entity/cpp)` works the same way.
+
+### System install
+
+```sh
+cmake -S cpp -B build && cmake --install build --prefix /usr/local
+```
+
+```cmake
+find_package(entity 1 REQUIRED)
+target_link_libraries(my_app PRIVATE entity::entity)
+```
+
+You can also copy `include/entity/entity.hpp` into your project.
+
+## Development
+
+```sh
+cmake -S cpp -B build && cmake --build build && ctest --test-dir build
+./build/entity_bench
+```
+
+Tests and the benchmark are built by default when this is the top-level project (`ENTITY_BUILD_TESTS`).
+
+Licensed under Apache-2.0.

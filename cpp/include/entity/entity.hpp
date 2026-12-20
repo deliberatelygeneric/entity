@@ -1,0 +1,511 @@
+// Entity: pragmatic, friendly and efficient unique identifiers.
+//
+//   #include <entity/entity.hpp>
+//   std::string id = entity::generate("user");   // "user_0JEZkG9znAe"
+//
+// Header-only, C++17, no dependencies. See CONTRIBUTING.md ("The Entity standard") in the repository root for
+// the format: https://github.com/deliberatelygeneric/entity
+//
+// SPDX-License-Identifier: Apache-2.0
+#ifndef ENTITY_ENTITY_HPP
+#define ENTITY_ENTITY_HPP
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+// getentropy(3): glibc >= 2.25, musl, macOS >= 10.12, the BSDs.
+#if !defined(ENTITY_HAS_GETENTROPY)
+#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)) && \
+    defined(__has_include)
+#if __has_include(<sys/random.h>) && __has_include(<unistd.h>) && \
+    (!defined(__GLIBC__) || __GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 25))
+#include <sys/random.h>
+#include <unistd.h>
+#define ENTITY_HAS_GETENTROPY 1
+#endif
+#endif
+#endif
+#ifndef ENTITY_HAS_GETENTROPY
+#define ENTITY_HAS_GETENTROPY 0
+#endif
+
+#define ENTITY_VERSION_MAJOR 1
+#define ENTITY_VERSION_MINOR 0
+#define ENTITY_VERSION_PATCH 0
+#define ENTITY_VERSION_STRING "1.0.0"
+
+namespace entity {
+
+// --------------------------------------------------------------------------
+// Constants
+// --------------------------------------------------------------------------
+
+/// Base62 alphabet in ASCII order, so string order equals numeric order.
+inline constexpr std::string_view ALPHABET =
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/// 2025-01-01T00:00:00Z in Unix milliseconds.
+inline constexpr std::int64_t DEFAULT_EPOCH = 1735689600000;
+
+inline constexpr int TIMESTAMP_BITS = 41;
+inline constexpr int NODE_BITS = 10;
+inline constexpr int SEQUENCE_BITS = 12;
+
+inline constexpr std::int64_t MAX_TIMESTAMP = (std::int64_t{1} << TIMESTAMP_BITS) - 1;
+inline constexpr int MAX_NODE = (1 << NODE_BITS) - 1;
+inline constexpr int MAX_SEQUENCE = (1 << SEQUENCE_BITS) - 1;
+inline constexpr std::int64_t MAX_VALUE = std::numeric_limits<std::int64_t>::max();
+
+/// Largest accepted epoch: keeps `timestamp + epoch` inside int64.
+inline constexpr std::int64_t MAX_EPOCH = MAX_VALUE - MAX_TIMESTAMP;
+
+inline constexpr std::size_t BODY_LENGTH = 11;
+inline constexpr std::size_t SECRET_LENGTH = 22;
+inline constexpr std::size_t MAX_PREFIX_LENGTH = 32;
+
+// --------------------------------------------------------------------------
+// Errors
+// --------------------------------------------------------------------------
+
+/// Thrown for invalid input and generator failures. Never a partial result.
+class Error : public std::invalid_argument {
+ public:
+  enum class Code {
+    InvalidPrefix,     ///< prefix does not match ^[a-z][a-z0-9]*(_[a-z0-9]+)*$ (1-32 chars)
+    InvalidId,         ///< malformed ID, base62 overflow, or value out of range
+    InvalidNode,       ///< node outside 0-1023, or a bad ENTITY_NODE_ID
+    InvalidEpoch,      ///< epoch negative or too large
+    ClockBeforeEpoch,  ///< the clock reports a time before the epoch
+    Exhausted,         ///< the 41-bit timestamp space is used up
+  };
+
+  Error(Code code, const std::string& message) : std::invalid_argument(message), code_(code) {}
+
+  Code code() const noexcept { return code_; }
+
+ private:
+  Code code_;
+};
+
+// --------------------------------------------------------------------------
+// Parsed
+// --------------------------------------------------------------------------
+
+/// The decoded parts of an Entity ID.
+struct Parsed {
+  std::string prefix;
+  std::int64_t value = 0;
+  std::int64_t timestamp = 0;  ///< Unix milliseconds
+  int node = 0;
+  int sequence = 0;
+  bool secret = false;
+
+  /// Creation time as a system_clock time point.
+  std::chrono::system_clock::time_point time_point() const {
+    return std::chrono::system_clock::time_point(
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            std::chrono::milliseconds(timestamp)));
+  }
+};
+
+// --------------------------------------------------------------------------
+// Internals
+// --------------------------------------------------------------------------
+
+namespace detail {
+
+struct DecodeTable {
+  std::int8_t digit[256];
+};
+
+constexpr DecodeTable make_decode_table() noexcept {
+  DecodeTable t{};
+  for (int i = 0; i < 256; ++i) t.digit[i] = -1;
+  for (std::size_t i = 0; i < ALPHABET.size(); ++i) {
+    t.digit[static_cast<unsigned char>(ALPHABET[i])] = static_cast<std::int8_t>(i);
+  }
+  return t;
+}
+
+inline constexpr DecodeTable DECODE = make_decode_table();
+
+constexpr bool is_lower(char c) noexcept { return c >= 'a' && c <= 'z'; }
+constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
+
+constexpr bool valid_prefix(std::string_view p) noexcept {
+  const std::size_t n = p.size();
+  if (n == 0 || n > MAX_PREFIX_LENGTH || !is_lower(p[0])) return false;
+  bool after_underscore = false;
+  for (std::size_t i = 1; i < n; ++i) {
+    const char c = p[i];
+    if (is_lower(c) || is_digit(c)) {
+      after_underscore = false;
+    } else if (c == '_' && !after_underscore) {
+      after_underscore = true;
+    } else {
+      return false;
+    }
+  }
+  return !after_underscore;
+}
+
+/// Writes exactly BODY_LENGTH characters. `value` must be in [0, MAX_VALUE].
+inline void encode62(std::uint64_t value, char* out) noexcept {
+  for (std::size_t i = BODY_LENGTH; i-- > 0;) {
+    out[i] = ALPHABET[static_cast<std::size_t>(value % 62)];
+    value /= 62;
+  }
+}
+
+enum class Status { Ok, NoSeparator, BadPrefix, BadLength, BadChar, Overflow, BadSecret };
+
+inline const char* status_message(Status s) noexcept {
+  switch (s) {
+    case Status::NoSeparator: return "missing prefix separator in ID";
+    case Status::BadPrefix: return "invalid prefix in ID";
+    case Status::BadLength: return "invalid ID length";
+    case Status::BadChar: return "invalid character in ID";
+    case Status::Overflow: return "ID value overflows 63 bits";
+    case Status::BadSecret: return "invalid secret part in ID";
+    case Status::Ok: break;
+  }
+  return "ok";
+}
+
+struct View {
+  std::string_view prefix;
+  std::int64_t value = 0;
+  bool secret = false;
+};
+
+/// Allocation-free, exception-free parse shared by parse() and is_valid().
+inline Status parse_view(std::string_view id, View& out) noexcept {
+  const std::size_t sep = id.rfind('_');
+  if (sep == std::string_view::npos) return Status::NoSeparator;
+  const std::string_view prefix = id.substr(0, sep);
+  if (!valid_prefix(prefix)) return Status::BadPrefix;
+  out.prefix = prefix;
+  const std::string_view body = id.substr(sep + 1);
+
+  bool secret = false;
+  if (body.size() == BODY_LENGTH + SECRET_LENGTH) {
+    secret = true;
+    for (std::size_t i = BODY_LENGTH; i < body.size(); ++i) {
+      if (DECODE.digit[static_cast<unsigned char>(body[i])] < 0) return Status::BadSecret;
+    }
+  } else if (body.size() != BODY_LENGTH) {
+    return Status::BadLength;
+  }
+
+  constexpr std::uint64_t max = static_cast<std::uint64_t>(MAX_VALUE);
+  std::uint64_t value = 0;
+  for (std::size_t i = 0; i < BODY_LENGTH; ++i) {
+    const int d = DECODE.digit[static_cast<unsigned char>(body[i])];
+    if (d < 0) return Status::BadChar;
+    const auto digit = static_cast<std::uint64_t>(d);
+    if (value > (max - digit) / 62) return Status::Overflow;
+    value = value * 62 + digit;
+  }
+
+  out.value = static_cast<std::int64_t>(value);
+  out.secret = secret;
+  return Status::Ok;
+}
+
+inline Parsed parse(std::string_view id, std::int64_t epoch) {
+  View v;
+  const Status s = parse_view(id, v);
+  if (s != Status::Ok) {
+    // Never echo the ID itself: a rejected secret must not leak into logs.
+    // The prefix is included once it has been validated.
+    std::string msg(status_message(s));
+    if (s != Status::NoSeparator && s != Status::BadPrefix) {
+      msg += " (prefix \"";
+      msg.append(v.prefix.data(), v.prefix.size());
+      msg += "\")";
+    }
+    throw Error(Error::Code::InvalidId, msg);
+  }
+  Parsed p;
+  p.prefix.assign(v.prefix.data(), v.prefix.size());
+  p.value = v.value;
+  p.timestamp = (v.value >> (NODE_BITS + SEQUENCE_BITS)) + epoch;
+  p.node = static_cast<int>((v.value >> SEQUENCE_BITS) & MAX_NODE);
+  p.sequence = static_cast<int>(v.value & MAX_SEQUENCE);
+  p.secret = v.secret;
+  return p;
+}
+
+inline bool is_valid(std::string_view id, std::optional<std::string_view> prefix) noexcept {
+  View v;
+  if (parse_view(id, v) != Status::Ok) return false;
+  return !prefix || v.prefix == *prefix;
+}
+
+inline void check_prefix(std::string_view prefix) {
+  if (!valid_prefix(prefix)) {
+    std::string msg("invalid prefix: \"");
+    msg.append(prefix.data(), prefix.size());
+    msg += '"';
+    throw Error(Error::Code::InvalidPrefix, msg);
+  }
+}
+
+/// Builds "prefix_" + body (+ `extra` uninitialised characters for the caller to fill).
+inline std::string build(std::string_view prefix, std::int64_t value, std::size_t extra = 0) {
+  char body[BODY_LENGTH];
+  encode62(static_cast<std::uint64_t>(value), body);
+  std::string out;
+  out.reserve(prefix.size() + 1 + BODY_LENGTH + extra);
+  out.append(prefix.data(), prefix.size());
+  out.push_back('_');
+  out.append(body, BODY_LENGTH);
+  return out;
+}
+
+// Cryptographically secure randomness. Secrets use getentropy(3) where
+// available (Linux: the getrandom(2) kernel CSPRNG). Everywhere else, and for
+// the random node, std::random_device is used, one instance per thread. With
+// libstdc++ on POSIX we explicitly request "/dev/urandom" (the same kernel
+// CSPRNG) instead of the implementation-defined default. libc++ uses
+// /dev/urandom (Linux) or arc4random (Apple/BSD); MSVC uses rand_s
+// (RtlGenRandom). Define ENTITY_HAS_GETENTROPY=0 to force std::random_device.
+inline std::random_device& random_source() {
+#if defined(__GLIBCXX__) && !defined(_WIN32)
+  thread_local std::random_device rd("/dev/urandom");
+#else
+  thread_local std::random_device rd;
+#endif
+  return rd;
+}
+
+static_assert(std::numeric_limits<std::random_device::result_type>::digits >= 32,
+              "random_device must yield at least 32 bits");
+
+/// Fills `buf` with `n` (<= 256) cryptographically secure random bytes.
+inline void random_bytes(unsigned char* buf, std::size_t n) {
+#if ENTITY_HAS_GETENTROPY
+  // One syscall per batch (getrandom(2) on Linux) instead of one per 4 bytes.
+  if (::getentropy(buf, n) == 0) return;
+#endif
+  std::random_device& rd = random_source();
+  for (std::size_t i = 0; i < n; i += 4) {
+    const auto word = static_cast<std::uint32_t>(rd());
+    for (std::size_t k = 0; k < 4 && i + k < n; ++k) {
+      buf[i + k] = static_cast<unsigned char>(word >> (8 * k));
+    }
+  }
+}
+
+/// Fills `n` uniformly random base62 characters (rejection sampling, no modulo bias).
+inline void random62(char* out, std::size_t n) {
+  unsigned char buf[64];
+  std::size_t i = 0;
+  while (i < n) {
+    // 248/256 of bytes are accepted, so n + n/8 + 4 bytes almost always suffice.
+    const std::size_t want = std::min(sizeof(buf), (n - i) + (n - i) / 8 + 4);
+    random_bytes(buf, want);
+    for (std::size_t k = 0; k < want && i < n; ++k) {
+      if (buf[k] < 248) out[i++] = ALPHABET[buf[k] % 62];  // 248 = 62 * 4
+    }
+  }
+}
+
+inline int random_node() { return static_cast<int>(random_source()() & static_cast<unsigned>(MAX_NODE)); }
+
+/// Reads ENTITY_NODE_ID. Unset or empty: nullopt. Otherwise 1-4 ASCII digits <= 1023, or throws.
+inline std::optional<int> node_from_env() {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+  const char* raw = std::getenv("ENTITY_NODE_ID");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  if (raw == nullptr || *raw == '\0') return std::nullopt;
+  const std::string_view s(raw);
+  int value = 0;
+  bool ok = s.size() <= 4;
+  for (std::size_t i = 0; ok && i < s.size(); ++i) {
+    if (!is_digit(s[i])) ok = false;
+    else value = value * 10 + (s[i] - '0');
+  }
+  if (!ok || value > MAX_NODE) {
+    std::string msg("ENTITY_NODE_ID must be an integer 0-1023, got \"");
+    msg.append(s.data(), s.size());
+    msg += '"';
+    throw Error(Error::Code::InvalidNode, msg);
+  }
+  return value;
+}
+
+inline std::int64_t system_clock_ms() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+}  // namespace detail
+
+// --------------------------------------------------------------------------
+// Free helpers that need no generator
+// --------------------------------------------------------------------------
+
+/// True if `prefix` is a valid Entity prefix.
+constexpr bool is_valid_prefix(std::string_view prefix) noexcept { return detail::valid_prefix(prefix); }
+
+/// Render a stored 63-bit integer as an ID string, e.g. encode("user", 42).
+inline std::string encode(std::string_view prefix, std::int64_t value) {
+  detail::check_prefix(prefix);
+  if (value < 0) {
+    throw Error(Error::Code::InvalidId, "value out of range: " + std::to_string(value));
+  }
+  return detail::build(prefix, value);
+}
+
+/// Decode an ID using the default epoch. Throws Error(InvalidId) if malformed.
+inline Parsed parse(std::string_view id) { return detail::parse(id, DEFAULT_EPOCH); }
+
+/// Whether `id` is well-formed (and carries `prefix`, if given). Never throws.
+inline bool is_valid(std::string_view id, std::optional<std::string_view> prefix = std::nullopt) noexcept {
+  return detail::is_valid(id, prefix);
+}
+
+// --------------------------------------------------------------------------
+// Generator
+// --------------------------------------------------------------------------
+
+/// A thread-safe Entity ID generator. Never blocks: on sequence overflow (or a
+/// clock that moves backwards) it borrows the next millisecond.
+class Generator {
+ public:
+  struct Options {
+    /// 0-1023. Defaults to $ENTITY_NODE_ID, else a random value.
+    std::optional<int> node;
+    /// Custom epoch in Unix milliseconds (0 to MAX_EPOCH).
+    std::int64_t epoch = DEFAULT_EPOCH;
+    /// Returns the current Unix time in milliseconds. Defaults to system_clock.
+    std::function<std::int64_t()> clock;
+  };
+
+  Generator() : Generator(Options{}) {}
+
+  explicit Generator(Options options) : epoch_(options.epoch), clock_(std::move(options.clock)) {
+    std::optional<int> node = options.node;
+    if (!node) node = detail::node_from_env();
+    if (!node) node = detail::random_node();
+    if (*node < 0 || *node > MAX_NODE) {
+      throw Error(Error::Code::InvalidNode,
+                  "node must be an integer 0-1023, got " + std::to_string(*node));
+    }
+    if (epoch_ < 0 || epoch_ > MAX_EPOCH) {
+      throw Error(Error::Code::InvalidEpoch,
+                  "epoch must be between 0 and " + std::to_string(MAX_EPOCH) + ", got " +
+                      std::to_string(epoch_));
+    }
+    node_ = *node;
+    node_bits_ = static_cast<std::int64_t>(node_) << SEQUENCE_BITS;
+  }
+
+  Generator(const Generator&) = delete;
+  Generator& operator=(const Generator&) = delete;
+
+  /// The next raw 63-bit integer (ideal for a BIGINT primary key).
+  std::int64_t next_id() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::int64_t ms = clock_ ? clock_() : detail::system_clock_ms();
+    if (ms < epoch_) throw Error(Error::Code::ClockBeforeEpoch, "clock is before the epoch");
+    const std::int64_t now = ms - epoch_;
+
+    std::int64_t ts = last_;
+    int seq = sequence_ + 1;
+    if (now > last_) {
+      ts = now;
+      seq = 0;
+    } else if (seq > MAX_SEQUENCE) {
+      ts = last_ + 1;
+      seq = 0;
+    }
+    // Checked before committing, so a failed call leaves the state untouched.
+    if (ts > MAX_TIMESTAMP) {
+      throw Error(Error::Code::Exhausted, "timestamp space exhausted for this epoch");
+    }
+    last_ = ts;
+    sequence_ = seq;
+    return (ts << (NODE_BITS + SEQUENCE_BITS)) | node_bits_ | seq;
+  }
+
+  /// A new ID such as "user_0JEZkG9znAe".
+  std::string generate(std::string_view prefix) {
+    detail::check_prefix(prefix);
+    return detail::build(prefix, next_id());
+  }
+
+  /// A new ID with 22 extra random characters (~131 bits), for API keys and tokens.
+  std::string secret(std::string_view prefix) {
+    detail::check_prefix(prefix);
+    std::string out = detail::build(prefix, next_id(), SECRET_LENGTH);
+    char tail[SECRET_LENGTH];
+    detail::random62(tail, SECRET_LENGTH);
+    out.append(tail, SECRET_LENGTH);
+    return out;
+  }
+
+  /// Decode an ID using this generator's epoch. Throws Error(InvalidId) if malformed.
+  Parsed parse(std::string_view id) const { return detail::parse(id, epoch_); }
+
+  /// Whether `id` is well-formed (and carries `prefix`, if given). Never throws.
+  bool is_valid(std::string_view id, std::optional<std::string_view> prefix = std::nullopt) const noexcept {
+    return detail::is_valid(id, prefix);
+  }
+
+  int node() const noexcept { return node_; }
+  std::int64_t epoch() const noexcept { return epoch_; }
+
+ private:
+  int node_ = 0;
+  std::int64_t node_bits_ = 0;
+  std::int64_t epoch_;
+  std::function<std::int64_t()> clock_;
+  std::mutex mutex_;
+  std::int64_t last_ = -1;
+  int sequence_ = 0;
+};
+
+// --------------------------------------------------------------------------
+// Default generator helpers
+// --------------------------------------------------------------------------
+
+/// The lazily created process-wide generator (default epoch, node from
+/// $ENTITY_NODE_ID or random). Throws Error(InvalidNode) on a bad
+/// ENTITY_NODE_ID; construction is retried on the next call.
+inline Generator& default_generator() {
+  static Generator instance;
+  return instance;
+}
+
+/// A new ID from the default generator.
+inline std::string generate(std::string_view prefix) { return default_generator().generate(prefix); }
+
+/// A new secret ID from the default generator.
+inline std::string secret(std::string_view prefix) { return default_generator().secret(prefix); }
+
+/// A new raw integer from the default generator.
+inline std::int64_t next_id() { return default_generator().next_id(); }
+
+}  // namespace entity
+
+#endif  // ENTITY_ENTITY_HPP
