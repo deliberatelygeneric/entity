@@ -1,0 +1,134 @@
+package io.github.deliberatelygeneric.entity;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/** Shared cross-language vectors from {@code spec/vectors.json}. */
+class VectorsTest {
+
+  static final JsonNode VECTORS = load();
+
+  private static JsonNode load() {
+    Path p = Paths.get(System.getProperty("entity.vectors", "../spec/vectors.json"));
+    try {
+      return new ObjectMapper().readTree(Files.readAllBytes(p));
+    } catch (IOException e) {
+      throw new UncheckedIOException("cannot read " + p.toAbsolutePath(), e);
+    }
+  }
+
+  private static Stream<JsonNode> array(String key) {
+    return StreamSupport.stream(VECTORS.get(key).spliterator(), false);
+  }
+
+  static Stream<JsonNode> valid() {
+    return array("valid");
+  }
+
+  static Stream<JsonNode> validStandard() {
+    return valid().filter(v -> !v.get("secret").asBoolean());
+  }
+
+  static Stream<String> invalid() {
+    return array("invalid").map(JsonNode::asText);
+  }
+
+  static Stream<String> invalidPrefixes() {
+    return array("invalid_prefixes").map(JsonNode::asText);
+  }
+
+  static Stream<JsonNode> base62() {
+    return array("base62");
+  }
+
+  @Test
+  void headerMatchesConstants() {
+    assertEquals(1, VECTORS.get("version").asInt());
+    assertEquals(Entity.DEFAULT_EPOCH, VECTORS.get("epoch").asLong());
+    assertEquals(Long.toString(Entity.MAX_VALUE), VECTORS.get("max_value").asText());
+  }
+
+  @ParameterizedTest
+  @MethodSource("valid")
+  void validVectorsParse(JsonNode v) {
+    String id = v.get("id").asText();
+    Parsed p = Entities.parse(id);
+    assertEquals(v.get("prefix").asText(), p.prefix());
+    assertEquals(Long.parseLong(v.get("value").asText()), p.value());
+    assertEquals(v.get("timestamp").asLong(), p.timestamp());
+    assertEquals(v.get("node").asInt(), p.node());
+    assertEquals(v.get("sequence").asInt(), p.sequence());
+    assertEquals(v.get("secret").asBoolean(), p.isSecret());
+    assertTrue(Entities.isValid(id));
+    assertTrue(Entities.isValid(id, v.get("prefix").asText()));
+    assertFalse(Entities.isValid(id, "other"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("validStandard")
+  void validVectorsEncode(JsonNode v) {
+    long value = Long.parseLong(v.get("value").asText());
+    assertEquals(v.get("id").asText(), Entities.encode(v.get("prefix").asText(), value));
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalid")
+  void invalidVectors(String s) {
+    assertThrows(EntityException.class, () -> Entities.parse(s));
+    assertFalse(Entities.isValid(s));
+    assertFalse(Entities.isValid(s, "user"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidPrefixes")
+  void invalidPrefixes(String prefix) {
+    Entity g = Entity.builder().node(0).build();
+    assertEquals(
+        EntityException.Code.INVALID_PREFIX,
+        assertThrows(EntityException.class, () -> g.generate(prefix)).code());
+    assertThrows(EntityException.class, () -> g.secret(prefix));
+    assertThrows(EntityException.class, () -> Entities.encode(prefix, 1));
+  }
+
+  @ParameterizedTest
+  @MethodSource("base62")
+  void base62Vectors(JsonNode v) {
+    long value = Long.parseLong(v.get("value").asText());
+    String encoded = v.get("encoded").asText();
+    assertEquals("x_" + encoded, Entities.encode("x", value));
+    assertEquals(value, Entities.parse("x_" + encoded).value());
+  }
+
+  @Test
+  void generationVector() {
+    JsonNode gen = VECTORS.get("generation");
+    Iterator<JsonNode> ticks = gen.get("clock").iterator();
+    Entity g = Entity.builder().node(gen.get("node").asInt()).clock(() -> ticks.next().asLong()).build();
+    List<String> expected = new ArrayList<>();
+    gen.get("values").forEach(n -> expected.add(n.asText()));
+    List<String> actual = new ArrayList<>();
+    for (int i = 0; i < expected.size(); i++) {
+      actual.add(Long.toString(g.nextId()));
+    }
+    assertEquals(expected, actual);
+    assertFalse(ticks.hasNext());
+  }
+}

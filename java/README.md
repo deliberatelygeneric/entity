@@ -1,0 +1,59 @@
+# entityid (Java)
+
+Java implementation of Entity: friendly, k-sortable, 63-bit IDs like `user_0JEZkG9znAe`.
+See the [main README](https://github.com/deliberatelygeneric/entity#readme) for the format and
+[the Entity standard](https://github.com/deliberatelygeneric/entity/blob/main/CONTRIBUTING.md#the-entity-standard) for the full specification.
+
+Runs on Java 11+, with no runtime dependencies.
+
+## Install
+
+```xml
+<dependency>
+  <groupId>io.github.deliberatelygeneric</groupId>
+  <artifactId>entityid</artifactId>
+  <version>1.0.0</version>
+</dependency>
+```
+
+## Usage
+
+```java
+import io.github.deliberatelygeneric.entity.*;
+
+// Static helpers backed by a lazily created default generator
+String id  = Entities.generate("user");      // "user_0JEZkG9znAe"
+String key = Entities.secret("sk_live");     // "sk_live_0JEZkG9znAe" + 22 random chars
+long   pk  = Entities.nextId();              // 63-bit integer for a BIGINT column
+String s   = Entities.encode("user", pk);    // render a stored integer
+Parsed p   = Entities.parse(id);             // prefix, value, timestamp, node, sequence, isSecret
+p.instant();                                 // java.time.Instant
+Entities.isValid(id, "user");                // true
+
+// Your own generator (thread-safe; share one per process)
+Entity ids = Entity.builder()
+    .node(5)                                 // 0-1023, default: $ENTITY_NODE_ID or random
+    .epoch(1_735_689_600_000L)               // Unix ms, default 2025-01-01T00:00:00Z
+    .clock(System::currentTimeMillis)        // injectable for tests
+    .build();
+ids.generate("order");
+```
+
+`Entity` instance methods (`nextId`, `generate`, `secret`, `parse`, `isValid`) mirror the static
+`Entities` helpers; `parse` on an instance uses that instance's epoch.
+
+All failures throw `EntityException` (an `IllegalArgumentException`) with a `code()` of
+`INVALID_PREFIX`, `INVALID_ID`, `INVALID_NODE`, `INVALID_EPOCH`, `CLOCK_BEFORE_EPOCH` or
+`EXHAUSTED`. `isValid` never throws.
+
+## Development
+
+```sh
+mvn -B verify                                  # build and run the tests (incl. ../spec/vectors.json)
+mvn -q test-compile exec:java                  # quick throughput benchmark
+java -cp target/classes:target/test-classes io.github.deliberatelygeneric.entity.Bench
+```
+
+## License
+
+[Apache-2.0](../LICENSE)
