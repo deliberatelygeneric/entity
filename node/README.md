@@ -26,6 +26,19 @@ const ids = new Entity({ node: 7, epoch: Date.UTC(2024, 0, 1) });
 ids.generate("order");
 ```
 
+`new Entity(options)` accepts:
+
+| Option          | Default                                   | Purpose                                          |
+| --------------- | ----------------------------------------- | ------------------------------------------------ |
+| `node`          | `ENTITY_NODE_ID`, else random             | 0-1023, identifies this generator                |
+| `epoch`         | `DEFAULT_EPOCH` (2025-01-01)              | custom epoch in Unix milliseconds                |
+| `clock`         | `Date.now`                                | current Unix time in milliseconds                |
+| `sequenceStart` | fast random generator, seeded per instance | where the sequence starts in each new millisecond (low 12 bits used) |
+
+Each new millisecond's sequence starts at a random value, so two generators that
+happen to share a node collide only about 1 in 4,096 times instead of always.
+Pass `sequenceStart: () => 0` in tests for fully predictable IDs.
+
 - Zero dependencies, ships ESM and CommonJS with type declarations.
 - Works in Node.js 20+ and modern browsers (uses `crypto.getRandomValues`).
 - The node ID comes from the `node` option, else `ENTITY_NODE_ID`, else a random value.

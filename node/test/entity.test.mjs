@@ -9,6 +9,7 @@ const { ALPHABET, DEFAULT_EPOCH, MAX_VALUE, Entity, EntityError } = entityid;
 const VECTORS = JSON.parse(readFileSync(new URL("../../spec/vectors.json", import.meta.url), "utf8"));
 
 const fixed = (ms) => () => ms;
+const zero = () => 0;
 const isEntityError = (err) => err instanceof EntityError;
 
 // --------------------------------------------------------------------------- //
@@ -74,17 +75,26 @@ describe("vectors: base62", () => {
 
 test("vectors: generation", () => {
   const gen = VECTORS.generation;
-  let i = 0;
-  const g = new Entity({ node: gen.node, clock: () => gen.clock[i++] });
-  assert.deepEqual(
-    gen.clock.map(() => String(g.nextId())),
-    gen.values,
-  );
+  const run = (make) => {
+    let i = 0;
+    let j = 0;
+    const g = new Entity({
+      node: gen.node,
+      clock: () => gen.clock[i++],
+      sequenceStart: () => {
+        assert.ok(j < gen.sequence_starts.length, "too many sequence starts drawn");
+        return gen.sequence_starts[j++];
+      },
+    });
+    const out = gen.clock.map(() => make(g));
+    assert.equal(i, gen.clock.length);
+    assert.equal(j, gen.sequence_starts.length, "every sequence start is consumed");
+    return out;
+  };
+  assert.deepEqual(run((g) => String(g.nextId())), gen.values);
   // generate() follows the same sequence.
-  i = 0;
-  const h = new Entity({ node: gen.node, clock: () => gen.clock[i++] });
   assert.deepEqual(
-    gen.clock.map(() => h.generate("t")),
+    run((g) => g.generate("t")),
     gen.values.map((v) => entityid.encode("t", BigInt(v))),
   );
 });
@@ -168,7 +178,7 @@ test("secret alphabet is uniform-ish", () => {
 
 test("parse fields round-trip", () => {
   const now = DEFAULT_EPOCH + 1234567;
-  const g = new Entity({ node: 77, clock: fixed(now) });
+  const g = new Entity({ node: 77, clock: fixed(now), sequenceStart: zero });
   const p = g.parse(g.generate("order"));
   assert.deepEqual(
     [p.prefix, p.timestamp, p.node, p.sequence, p.secret],
@@ -181,19 +191,74 @@ test("parse fields round-trip", () => {
 });
 
 test("sequence increments within a millisecond", () => {
-  const g = new Entity({ node: 1, clock: fixed(DEFAULT_EPOCH + 5) });
+  const g = new Entity({ node: 1, clock: fixed(DEFAULT_EPOCH + 5), sequenceStart: zero });
   const seqs = Array.from({ length: 10 }, () => Number(g.nextId() & 4095n));
   assert.deepEqual(seqs, [...Array(10).keys()]);
 });
 
 test("sequence overflow borrows the next millisecond without blocking", () => {
-  const g = new Entity({ node: 1, clock: fixed(DEFAULT_EPOCH + 5) });
+  const g = new Entity({ node: 1, clock: fixed(DEFAULT_EPOCH + 5), sequenceStart: zero });
   const ids = Array.from({ length: 4096 * 3 + 1 }, () => g.nextId());
   for (let i = 1; i < ids.length; i++) assert.ok(ids[i] > ids[i - 1]);
   const last = g.parse(entityid.encode("x", ids.at(-1)));
   assert.equal(last.timestamp, DEFAULT_EPOCH + 8);
   assert.equal(last.sequence, 0);
   assert.equal(last.node, 1);
+});
+
+function steppingClock(start = DEFAULT_EPOCH) {
+  let t = start;
+  return () => ++t;
+}
+
+const seq = (g) => Number(g.nextId() & 4095n);
+
+test("sequence starts randomly in each new millisecond", () => {
+  const g = new Entity({ node: 1, clock: steppingClock() });
+  const starts = Array.from({ length: 4000 }, () => seq(g));
+  assert.ok(new Set(starts).size > 2000); // ~2,500 distinct values expected out of 4,096
+  assert.ok(Math.min(...starts) < 200 && Math.max(...starts) > 3900);
+});
+
+test("sequence start is drawn only when the clock moves on", () => {
+  let calls = 0;
+  let ms = DEFAULT_EPOCH + 1;
+  const g = new Entity({ node: 1, clock: () => ms, sequenceStart: () => (calls++, 100) });
+  assert.deepEqual([seq(g), seq(g), seq(g)], [100, 101, 102]);
+  ms -= 1; // clock goes backwards: no new draw
+  g.nextId();
+  ms += 2; // new millisecond: one new draw
+  g.nextId();
+  assert.equal(calls, 2);
+});
+
+test("borrowed millisecond starts at zero", () => {
+  const g = new Entity({ node: 1, clock: fixed(DEFAULT_EPOCH + 5), sequenceStart: () => 4095 });
+  const first = g.nextId();
+  const borrowed = g.nextId();
+  assert.equal(first & 4095n, 4095n);
+  assert.equal(borrowed >> 22n, 6n);
+  assert.equal(borrowed & 4095n, 0n);
+});
+
+test("sequence start uses only the low 12 bits", () => {
+  const g = new Entity({ node: 1, clock: fixed(DEFAULT_EPOCH + 5), sequenceStart: () => 4096 * 3 + 42 });
+  assert.equal(seq(g), 42);
+});
+
+test("generators sharing a node rarely collide", () => {
+  const a = new Entity({ node: 5, clock: steppingClock() });
+  const b = new Entity({ node: 5, clock: steppingClock() });
+  let same = 0;
+  for (let i = 0; i < 4096 * 5; i++) if (a.nextId() === b.nextId()) same++;
+  assert.ok(same < 30, `${same} collisions`); // ~5 expected; without random starts all 20,480 would collide
+});
+
+test("each generator has its own random stream", () => {
+  const a = new Entity({ node: 1, clock: steppingClock() });
+  const b = new Entity({ node: 1, clock: steppingClock() });
+  const take = (g) => Array.from({ length: 50 }, () => g.nextId());
+  assert.notDeepEqual(take(a), take(b));
 });
 
 test("clock moving backwards keeps IDs monotonic", () => {
@@ -213,7 +278,7 @@ test("strictly monotonic and sortable strings", () => {
 });
 
 test("generate, secret and nextId share one sequence", () => {
-  const g = new Entity({ node: 4, clock: fixed(DEFAULT_EPOCH + 9) });
+  const g = new Entity({ node: 4, clock: fixed(DEFAULT_EPOCH + 9), sequenceStart: zero });
   const a = g.parse(g.generate("a"));
   const b = g.parse(g.secret("b"));
   const c = g.nextId();
@@ -264,7 +329,7 @@ test("timestamp exhaustion", () => {
   const ok = new Entity({ node: 0, clock: fixed(DEFAULT_EPOCH + 2 ** 41 - 1) });
   assert.equal(ok.nextId() >> 22n, (1n << 41n) - 1n);
   // Borrowing past the last millisecond is also exhaustion, never a wrap.
-  const edge = new Entity({ node: 0, clock: fixed(DEFAULT_EPOCH + 2 ** 41 - 1) });
+  const edge = new Entity({ node: 0, clock: fixed(DEFAULT_EPOCH + 2 ** 41 - 1), sequenceStart: zero });
   for (let i = 0; i < 4096; i++) edge.nextId();
   assert.throws(() => edge.nextId(), isEntityError);
 });
@@ -291,6 +356,16 @@ describe("bad epoch", () => {
 
 test("bad clock", () => {
   assert.throws(() => new Entity({ node: 0, clock: 5 }), isEntityError);
+});
+
+test("bad sequenceStart", () => {
+  for (const bad of [5, "0", null, {}]) {
+    assert.throws(() => new Entity({ node: 0, sequenceStart: bad }), isEntityError);
+  }
+  for (const bad of [NaN, 1.5, undefined, "7", Infinity]) {
+    const g = new Entity({ node: 0, clock: fixed(DEFAULT_EPOCH + 1), sequenceStart: () => bad });
+    assert.throws(() => g.nextId(), isEntityError);
+  }
 });
 
 describe("ENTITY_NODE_ID", () => {

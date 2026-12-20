@@ -13,7 +13,7 @@
  * @packageDocumentation
  */
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 
 /** The base62 alphabet, in ASCII order so string order equals numeric order. */
 export const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -64,6 +64,13 @@ export interface EntityOptions {
   epoch?: number;
   /** Returns the current Unix time in milliseconds. Defaults to `Date.now`. */
   clock?: () => number;
+  /**
+   * Returns where the sequence starts in each new millisecond; only the low
+   * 12 bits are used. Defaults to a fast random generator seeded from
+   * `crypto.getRandomValues`, independently for each generator. Mainly useful
+   * in tests, e.g. `() => 0`.
+   */
+  sequenceStart?: () => number;
 }
 
 // --------------------------------------------------------------------------- //
@@ -277,6 +284,29 @@ function randomNode(): number {
   return buf[0] & MAX_NODE;
 }
 
+/**
+ * A per-generator xorshift128 PRNG seeded from the secure random source.
+ * Sequence starts are not secret, so a fast non-cryptographic generator is
+ * fine; seeding each one separately keeps generators' streams independent.
+ */
+function newSequenceStart(): () => number {
+  const seed = new Uint32Array(4);
+  do randomSource().getRandomValues(seed);
+  while ((seed[0] | seed[1] | seed[2] | seed[3]) === 0); // all-zero state is a fixed point
+  let x = seed[0] | 0;
+  let y = seed[1] | 0;
+  let z = seed[2] | 0;
+  let w = seed[3] | 0;
+  return () => {
+    const t = x ^ (x << 11);
+    x = y;
+    y = z;
+    z = w;
+    w = w ^ (w >>> 19) ^ (t ^ (t >>> 8));
+    return w >>> 20; // top 12 bits are the strongest
+  };
+}
+
 // --------------------------------------------------------------------------- //
 // Generator
 // --------------------------------------------------------------------------- //
@@ -286,6 +316,7 @@ export class Entity {
   readonly node: number;
   readonly epoch: number;
   #clock: () => number;
+  #start: () => number;
   #last = -1;
   #sequence = 0;
   #low: number;
@@ -303,9 +334,14 @@ export class Entity {
     }
     const clock = opts.clock === undefined ? Date.now : opts.clock;
     if (typeof clock !== "function") throw new EntityError("clock must be a function");
+    const start = opts.sequenceStart;
+    if (start !== undefined && typeof start !== "function") {
+      throw new EntityError("sequenceStart must be a function");
+    }
     this.node = node;
     this.epoch = epoch;
     this.#clock = clock;
+    this.#start = start === undefined ? newSequenceStart() : start;
     this.#low = node * 4096;
   }
 
@@ -316,8 +352,12 @@ export class Entity {
       throw new EntityError(now < 0 ? "clock is before the epoch" : "clock returned a non-number");
     }
     if (now > this.#last) {
+      const start = this.#start();
+      if (!Number.isInteger(start)) {
+        throw new EntityError(`sequenceStart returned a non-integer: ${String(start)}`);
+      }
       this.#last = now;
-      this.#sequence = 0;
+      this.#sequence = start & MAX_SEQUENCE;
     } else if (++this.#sequence > MAX_SEQUENCE) {
       this.#last += 1;
       this.#sequence = 0;

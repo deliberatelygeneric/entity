@@ -27,8 +27,8 @@ test("ESM and CJS builds agree", async () => {
   const esm = await import("entityid");
   const cjs = require("entityid");
   assert.notEqual(esm.Entity, cjs.Entity); // genuinely separate builds
-  const g1 = new esm.Entity({ node: 9, clock: () => esm.DEFAULT_EPOCH + 123 });
-  const g2 = new cjs.Entity({ node: 9, clock: () => cjs.DEFAULT_EPOCH + 123 });
+  const g1 = new esm.Entity({ node: 9, clock: () => esm.DEFAULT_EPOCH + 123, sequenceStart: () => 0 });
+  const g2 = new cjs.Entity({ node: 9, clock: () => cjs.DEFAULT_EPOCH + 123, sequenceStart: () => 0 });
   for (let i = 0; i < 100; i++) assert.equal(g1.generate("x"), g2.generate("x"));
 });
 
