@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/deliberately-generic-logo-colour-on-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="logo/deliberately-generic-logo-colour-on-light.svg">
+  <img alt="Deliberately Generic" src="logo/deliberately-generic-logo-colour-on-light.svg" width="320">
+</picture>
+
 # 🧬 Entity
 
 **Pragmatic, friendly and efficient unique identifiers.**
