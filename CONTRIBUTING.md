@@ -214,7 +214,7 @@ These apply to every port.
 
 # The Entity standard
 
-**Version 1.** This section is normative. Every implementation MUST conform to it
+**Version 1.1.** This section is normative. Every implementation MUST conform to it
 and pass [`spec/vectors.json`](spec/vectors.json).
 
 ## 1. Anatomy
@@ -291,22 +291,41 @@ The two kinds are told apart by body length alone.
 
 ## 6. Generation algorithm
 
-Each generator holds `node`, `epoch`, `last` (initially `-1`) and `sequence`.
-Generation MUST be atomic per generator:
+Each generator holds `node`, `epoch`, `last` (initially `-1`), `sequence` and a
+sequence-start source `start()` (see below). Generation MUST be atomic per
+generator:
 
 ```
 now = clock_unix_ms() - epoch
 if now < 0:            error (clock before epoch)
-if now > last:         last = now; sequence = 0
+if now > last:         last = now; sequence = start() & 4095
 else:                  sequence += 1
                        if sequence > 4095: last += 1; sequence = 0
 if last >= 2^41:       error (timestamp space exhausted)
 return (last << 22) | (node << 12) | sequence
 ```
 
+- **Random sequence start.** Whenever the clock moves on to a new millisecond,
+  the sequence starts at a random value from 0–4095 instead of 0. Two
+  generators that share a node number then collide only if they also draw the
+  same start in the same millisecond, about 1 in 4,096 instead of always. It
+  also stops outsiders reading how many IDs were made in each millisecond.
+- **Borrowed milliseconds start at 0.** When the sequence overflows, the next
+  millisecond is borrowed and starts at 0, so peak throughput stays at 4,096
+  IDs per millisecond per generator.
+- **`start()`** is called exactly once each time `now > last`, and never
+  otherwise. Only its low 12 bits are used. It SHOULD be a fast
+  non-cryptographic generator (for example SplitMix64, xorshift or PCG) seeded
+  once per generator from the secure random source. It need not be
+  cryptographic, because sequence values are not secret, but each generator
+  MUST be seeded independently. Implementations MUST let tests replace it, so
+  the shared vectors are reproducible.
+- **Forked processes.** Where pre-forking servers are common (Python), a
+  forked child SHOULD re-draw a random node and re-seed `start()`, so workers
+  don't inherit identical generators. Nodes set explicitly stay as they are.
 - **Never blocks.** On sequence overflow, or if the wall clock moves backwards,
   the generator borrows the next millisecond instead of sleeping. Under
-  sustained load above about 4.09 million IDs per second per node, timestamps
+  sustained load above about 4 million IDs per second per generator, timestamps
   can therefore run slightly ahead of the wall clock. They catch up once load
   drops.
 - **Strictly monotonic** per generator, so IDs are unique per node.
@@ -325,8 +344,9 @@ In order of precedence:
    MUST NOT be silently ignored.
 3. A cryptographically random value from 0–1023, chosen once per generator.
 
-The random default is fine for one process or a handful. Large fleets SHOULD
-assign node IDs explicitly to rule out collisions.
+The random default, together with the random sequence start (§6), makes
+collisions rare but not impossible. Large fleets SHOULD assign node IDs
+explicitly, which rules collisions out entirely.
 
 ## 8. API surface
 
@@ -334,7 +354,7 @@ Names follow each language's conventions. Every implementation provides:
 
 | Operation   | Description                                                   |
 |-------------|---------------------------------------------------------------|
-| generator   | Construct with optional `node`, `epoch` and `clock`.          |
+| generator   | Construct with optional `node`, `epoch`, `clock` and `sequence_start` (a test hook for §6). |
 | `generate`  | `prefix → "prefix_<11 chars>"`                                |
 | `secret`    | `prefix → "prefix_<11 chars><22 chars>"`                      |
 | `next_id`   | The raw 63-bit integer, for database primary keys.            |
@@ -376,8 +396,8 @@ An implementation conforms when its test suite:
    - `invalid`: every string fails to parse and `is_valid` returns false;
    - `invalid_prefixes`: `generate`, `secret` and `encode` reject each one;
    - `base62`: encode and decode each value;
-   - `generation`: a generator with `node` and a scripted `clock` yields exactly
-     `values`;
+   - `generation`: a generator with `node`, a scripted `clock` and a scripted
+     `sequence_starts` source yields exactly `values`;
 2. and tests sequence overflow without blocking, monotonic and sorted output,
    concurrent uniqueness, clock-before-epoch, exhaustion, invalid node, epoch
    and `ENTITY_NODE_ID` values, secret shape and character uniformity, and a

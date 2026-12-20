@@ -126,16 +126,27 @@ base62 = [
     for v in [0, 1, 9, 10, 35, 36, 61, 62, 3843, 3844, 2**32, 2**53 - 1, 2**53, 2**62, MAX_VALUE]
 ]
 
-# Generator behaviour: a scripted clock (Unix ms) and the values it must yield.
+# Generator behaviour: a scripted clock (Unix ms), a scripted sequence-start
+# source, and the values they must yield. The starts are consumed only when the
+# clock moves on to a new millisecond:
+#   ms 10: start 4094 -> 4094, 4095, then overflow borrows ms 11 at sequence 0
+#   clock goes back to 9 and 5: stay on ms 11 -> 1, 2
+#   ms 11 again: no new draw -> 3
+#   ms 12: start 7 -> 7, 8
+#   ms 100: start 4095 -> 4095
+#   ms 101: start 4096 + 9 (only the low 12 bits count) -> 9
 E = DEFAULT_EPOCH
-clock = [E + 10, E + 10, E + 10, E + 9, E + 5, E + 11, E + 12, E + 12, E + 100]
-ticks = iter(clock)
-g = entityid.Entity(node=5, clock=lambda: next(ticks))
+clock = [E + 10, E + 10, E + 10, E + 9, E + 5, E + 11, E + 12, E + 12, E + 100, E + 101]
+starts = [4094, 7, 4095, 4096 + 9]
+ticks, draws = iter(clock), iter(starts)
+g = entityid.Entity(node=5, clock=lambda: next(ticks), sequence_start=lambda: next(draws))
 generation = {
     "node": 5,
     "clock": clock,
+    "sequence_starts": starts,
     "values": [str(g.next_id()) for _ in clock],
 }
+assert next(draws, None) is None, "every scripted start must be consumed"
 
 doc = {
     "version": 1,
