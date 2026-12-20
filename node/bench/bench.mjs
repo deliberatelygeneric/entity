@@ -17,12 +17,12 @@ function bench(name, fn, ms = 1000) {
 
 const sample = new Entity({ node: 1 });
 const ids = Array.from({ length: 1024 }, () => sample.generate("user"));
-const secrets = Array.from({ length: 1024 }, () => sample.secret("sk_live"));
+const secrets = Array.from({ length: 1024 }, () => sample.secret("api_key"));
 const value = sample.nextId();
 
 console.log(`node ${process.version}`);
 bench("generate()", () => generate("user"));
-bench("secret()", () => secret("sk_live"));
+bench("secret()", () => secret("api_key"));
 bench("nextId()", () => nextId());
 bench("encode(bigint)", () => encode("user", value));
 bench("parse()", (i) => parse(ids[i & 1023]));

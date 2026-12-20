@@ -32,15 +32,15 @@ fn bench<T>(name: &str, n: u32, mut f: impl FnMut() -> T) {
 fn main() {
     let g = Entity::builder().node(1).build().expect("generator");
     let id = g.generate("user").unwrap();
-    let key = g.secret("sk_live").unwrap();
+    let key = g.secret("api_key").unwrap();
     let value = g.next_id().unwrap();
 
     println!("entityid benchmark ({N} iterations each)\n");
     bench("(baseline) SystemTime::now", N, std::time::SystemTime::now);
     bench("next_id", N, || g.next_id().unwrap());
     bench("generate(\"user\")", N, || g.generate("user").unwrap());
-    bench("secret(\"sk_live\")", N / 4, || {
-        g.secret("sk_live").unwrap()
+    bench("secret(\"api_key\")", N / 4, || {
+        g.secret("api_key").unwrap()
     });
     bench("encode(\"user\", v)", N, || {
         entityid::encode("user", black_box(value)).unwrap()

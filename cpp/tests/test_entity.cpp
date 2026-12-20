@@ -179,12 +179,12 @@ TEST(generate_shape) {
 }
 
 TEST(secret_shape_and_randomness) {
-  const std::string a = entity::secret("sk_live");
-  const std::string b = entity::secret("sk_live");
+  const std::string a = entity::secret("api_key");
+  const std::string b = entity::secret("api_key");
   CHECK(a != b);
-  CHECK_EQ(a.size(), std::string("sk_live_").size() + 33);
+  CHECK_EQ(a.size(), std::string("api_key_").size() + 33);
   const entity::Parsed p = entity::parse(a);
-  CHECK_EQ(p.prefix, "sk_live");
+  CHECK_EQ(p.prefix, "api_key");
   CHECK(p.secret);
   CHECK(a.substr(a.size() - 22) != b.substr(b.size() - 22));
   CHECK(all_in_alphabet(a.substr(8)));
@@ -416,15 +416,15 @@ TEST(error_type) {
 }
 
 TEST(errors_never_leak_the_id) {
-  const std::string good = entity::secret("sk_live");
+  const std::string good = entity::secret("api_key");
   const std::string random_part = good.substr(good.size() - 22);
   const std::string body = good.substr(8);
   // Corrupt the secret in several ways; none of the messages may echo it.
   const std::vector<std::string> rejected = {
       good + "x",                                   // bad length
       good.substr(0, good.size() - 1) + "-",        // bad secret character
-      "sk_live_-" + good.substr(9),                 // bad body character
-      "sk_live_zzzzzzzzzzz" + random_part,          // overflow
+      "api_key_-" + good.substr(9),                 // bad body character
+      "api_key_zzzzzzzzzzz" + random_part,          // overflow
       "Sk_live_" + body,                            // bad prefix
       "sklive" + body,                              // no separator
   };
@@ -446,13 +446,13 @@ TEST(errors_never_leak_the_id) {
   try {
     entity::parse(good + "x");
   } catch (const Error& e) {
-    CHECK_EQ(std::string(e.what()), "invalid ID length (prefix \"sk_live\")");
+    CHECK_EQ(std::string(e.what()), "invalid ID length (prefix \"api_key\")");
   }
 }
 
 TEST(valid_prefix_edges) {
   CHECK(entity::is_valid_prefix("a"));
-  CHECK(entity::is_valid_prefix("sk_live"));
+  CHECK(entity::is_valid_prefix("api_key"));
   CHECK(entity::is_valid_prefix("a1_b2_c3"));
   CHECK(entity::is_valid_prefix(std::string(32, 'a')));
   CHECK(!entity::is_valid_prefix(std::string(33, 'a')));

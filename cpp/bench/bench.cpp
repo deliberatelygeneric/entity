@@ -31,11 +31,11 @@ int main() {
   std::vector<std::string> ids;
   ids.reserve(1024);
   for (int i = 0; i < 1024; ++i) ids.push_back(g.generate("user"));
-  const std::string secret_id = g.secret("sk_live");
+  const std::string secret_id = g.secret("api_key");
 
   bench("next_id", n, [&](int) { sink = sink + static_cast<std::size_t>(g.next_id()); });
   bench("generate", n, [&](int) { sink = sink + g.generate("user").size(); });
-  bench("secret", n / 4, [&](int) { sink = sink + g.secret("sk_live").size(); });
+  bench("secret", n / 4, [&](int) { sink = sink + g.secret("api_key").size(); });
   bench("parse", n, [&](int i) { sink = sink + static_cast<std::size_t>(entity::parse(ids[static_cast<std::size_t>(i & 1023)]).value); });
   bench("parse (secret)", n, [&](int) { sink = sink + static_cast<std::size_t>(entity::parse(secret_id).node); });
   bench("is_valid", n, [&](int i) { sink = sink + entity::is_valid(ids[static_cast<std::size_t>(i & 1023)], "user"); });

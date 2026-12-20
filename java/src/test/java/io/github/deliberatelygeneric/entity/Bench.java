@@ -44,11 +44,11 @@ public final class Bench {
     for (int i = 0; i < ids.length; i++) {
       ids[i] = g.generate("user");
     }
-    String secretId = g.secret("sk_live");
+    String secretId = g.secret("api_key");
 
     bench("nextId", n, i -> g.nextId());
     bench("generate", n, i -> g.generate("user").length());
-    bench("secret", n / 4, i -> g.secret("sk_live").length());
+    bench("secret", n / 4, i -> g.secret("api_key").length());
     bench("parse", n, i -> g.parse(ids[i & 1023]).value());
     bench("parseSecret", n, i -> g.parse(secretId).value());
     bench("isValid", n, i -> g.isValid(ids[i & 1023], "user") ? 1 : 0);

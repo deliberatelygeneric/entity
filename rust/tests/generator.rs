@@ -22,12 +22,12 @@ fn generate_shape() {
 
 #[test]
 fn secret_shape_and_randomness() {
-    let a = entityid::secret("sk_live").unwrap();
-    let b = entityid::secret("sk_live").unwrap();
+    let a = entityid::secret("api_key").unwrap();
+    let b = entityid::secret("api_key").unwrap();
     assert_ne!(a, b);
-    assert_eq!(a.len(), "sk_live_".len() + 33);
+    assert_eq!(a.len(), "api_key_".len() + 33);
     let p = entityid::parse(&a).unwrap();
-    assert_eq!(p.prefix, "sk_live");
+    assert_eq!(p.prefix, "api_key");
     assert!(p.secret);
     assert_ne!(a[a.len() - 22..], b[b.len() - 22..]);
     assert!(a[a.len() - 22..].chars().all(|c| ALPHABET.contains(c)));

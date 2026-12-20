@@ -146,12 +146,12 @@ test("generate shape", () => {
 });
 
 test("secret shape and randomness", () => {
-  const a = entityid.secret("sk_live");
-  const b = entityid.secret("sk_live");
+  const a = entityid.secret("api_key");
+  const b = entityid.secret("api_key");
   assert.notEqual(a, b);
-  assert.equal(a.length, "sk_live_".length + 33);
+  assert.equal(a.length, "api_key_".length + 33);
   const p = entityid.parse(a);
-  assert.equal(p.prefix, "sk_live");
+  assert.equal(p.prefix, "api_key");
   assert.ok(p.secret);
   assert.notEqual(a.slice(-22), b.slice(-22));
 });

@@ -207,16 +207,16 @@ func TestMustGeneratePanics(t *testing.T) {
 }
 
 func TestSecretShapeAndRandomness(t *testing.T) {
-	a, err := Secret("sk_live")
+	a, err := Secret("api_key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := Secret("sk_live")
-	if a == b || len(a) != len("sk_live_")+BodyLength+SecretLength {
+	b, _ := Secret("api_key")
+	if a == b || len(a) != len("api_key_")+BodyLength+SecretLength {
 		t.Fatalf("bad secrets %q %q", a, b)
 	}
 	p, err := Parse(a)
-	if err != nil || p.Prefix != "sk_live" || !p.Secret {
+	if err != nil || p.Prefix != "api_key" || !p.Secret {
 		t.Fatalf("Parse = %+v, %v", p, err)
 	}
 	if a[len(a)-SecretLength:] == b[len(b)-SecretLength:] || !isBase62(a[len(a)-SecretLength:]) {
@@ -569,7 +569,7 @@ func TestNextIDFitsSignedBigint(t *testing.T) {
 
 func TestValidPrefixMatchesSpecGrammar(t *testing.T) {
 	cases := map[string]bool{
-		"a": true, "a1": true, "sk_live": true, "a_1": true, "a_b_c": true,
+		"a": true, "a1": true, "api_key": true, "a_1": true, "a_b_c": true,
 		"a__b": false, "a_": false, "_a": false, "1a": false, "A": false, "": false,
 		strings.Repeat("a", 32): true, strings.Repeat("a", 33): false,
 	}
@@ -630,7 +630,7 @@ func BenchmarkSecret(b *testing.B) {
 	g := mustNew(b, WithNode(1))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_, _ = g.Secret("sk_live")
+		_, _ = g.Secret("api_key")
 	}
 }
 

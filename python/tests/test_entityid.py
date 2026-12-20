@@ -86,11 +86,11 @@ def test_generate_shape():
 
 
 def test_secret_shape_and_randomness():
-    a, b = entityid.secret("sk_live"), entityid.secret("sk_live")
+    a, b = entityid.secret("api_key"), entityid.secret("api_key")
     assert a != b
-    assert len(a) == len("sk_live_") + 33
+    assert len(a) == len("api_key_") + 33
     p = entityid.parse(a)
-    assert p.prefix == "sk_live" and p.secret
+    assert p.prefix == "api_key" and p.secret
     assert a[-22:] != b[-22:]
 
 

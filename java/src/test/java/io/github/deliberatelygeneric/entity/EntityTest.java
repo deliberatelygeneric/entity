@@ -59,12 +59,12 @@ class EntityTest {
 
   @Test
   void secretShapeAndRandomness() {
-    String a = Entities.secret("sk_live");
-    String b = Entities.secret("sk_live");
+    String a = Entities.secret("api_key");
+    String b = Entities.secret("api_key");
     assertNotEquals(a, b);
-    assertEquals("sk_live_".length() + 33, a.length());
+    assertEquals("api_key_".length() + 33, a.length());
     Parsed p = Entities.parse(a);
-    assertEquals("sk_live", p.prefix());
+    assertEquals("api_key", p.prefix());
     assertTrue(p.isSecret());
     assertNotEquals(a.substring(a.length() - 22), b.substring(b.length() - 22));
   }
@@ -331,11 +331,11 @@ class EntityTest {
 
   @Test
   void isValidPrefixMatching() {
-    String id = "sk_live_002N2QacLOB";
-    assertTrue(Entities.isValid(id, "sk_live"));
+    String id = "api_key_002N2QacLOB";
+    assertTrue(Entities.isValid(id, "api_key"));
     assertFalse(Entities.isValid(id, "sk"));
     assertFalse(Entities.isValid(id, "live"));
-    assertFalse(Entities.isValid(id, "sk_live_"));
+    assertFalse(Entities.isValid(id, "api_key_"));
     assertFalse(Entities.isValid(id, ""));
   }
 
