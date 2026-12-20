@@ -18,71 +18,421 @@ Python · TypeScript / Node · Go · Rust · C++ · Java
 
 ---
 
-Entity IDs are short, typed, sortable, unique IDs that are easy for people to
-read and fast for machines to handle. The format is the same in every language,
-so an ID made in Go parses in Python, sorts correctly in Postgres and renders
-the same in your TypeScript frontend.
+Entity gives every row, object and event a short ID that says what it is:
 
+```python
+import entityid
+
+entityid.generate("user")      # 'user_0JEZkG9znAe'
+entityid.generate("invoice")   # 'invoice_0JEZkG9znAf'
+entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 ```
-user_0JEZkG9znAe                          api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1
-└──┘ └─────────┘                          └─────┘ └─────────┘└────────────────────┘
-type  when + where + counter              type    same as left  + 131 bits of randomness
-```
 
-## Why Entity?
-
-- 🏷️ **Typed.** The prefix tells you what you're looking at (`user_`, `org_`,
-  `inv_`), in logs, support tickets and URLs, so `acct_…` can't be mixed up
-  with `user_…`.
+- 🏷️ **You can tell what an ID is by looking at it.** `user_…`, `invoice_…`,
+  `api_key_…`, in logs, URLs, support tickets and error messages.
 - 📏 **Short.** 11 characters after the prefix. A UUID needs 36.
-- 🔢 **One `BIGINT` underneath.** Every ID is a 63-bit integer. Store 8 bytes
-  in your database and show the string in your API.
-- 📈 **Sortable.** IDs sort by creation time as strings *and* as integers. That
-  keeps B-tree indexes compact and gives you "newest first" for free.
-- 🖱️ **Friendly.** Only `a–z A–Z 0–9 _`, so IDs are URL-safe without escaping
-  and select with a single double-click.
-- 🔐 **Secret IDs.** One call adds 22 random characters (~131 bits of entropy)
-  for API keys, invite links and password-reset tokens.
-- 🕰️ **Readable.** Get the creation time, node and sequence back from any ID.
-- ⚡ **Fast and never blocking.** Millions of IDs per second per process. A
-  clock jump or traffic spike never makes the generator sleep.
-- 🧵 **Thread-safe**, with **zero dependencies** (Rust uses `getrandom` for OS
-  randomness) and **identical behaviour** in every language, checked by
-  shared test vectors.
+- 📈 **Sorted by creation time.** Newer IDs sort after older ones, as text and
+  as numbers.
+- 🔢 **Fits in a `BIGINT`.** Store 8 bytes in your database and show the text in
+  your API.
+- 🔐 **Secret IDs for keys and tokens**, which can't be guessed.
+- 🌍 **The same in six languages.** An ID made in Go parses in Python and
+  renders the same in TypeScript.
+
+## Contents
+
+- [Install](#install)
+- [Normal IDs and secret IDs](#normal-ids-and-secret-ids)
+- [Can two IDs ever be the same?](#can-two-ids-ever-be-the-same)
+- [Can someone guess an ID?](#can-someone-guess-an-id)
+- [Examples](#examples)
+- [Every function, in every language](#every-function-in-every-language)
+- [How it works](#how-it-works)
+- [Contributing](#contributing) · [License](#license)
 
 ## Install
 
-| Language   | Package                                                    | Install                                                 |
-|------------|------------------------------------------------------------|---------------------------------------------------------|
-| Python     | [`entityid`](python/)                                      | `pip install entityid`                                  |
-| Node / TS  | [`entityid`](node/)                                        | `npm install entityid`                                  |
-| Go         | [`github.com/deliberatelygeneric/entity/go`](go/)          | `go get github.com/deliberatelygeneric/entity/go`       |
-| Rust       | [`entityid`](rust/)                                        | `cargo add entityid`                                    |
-| C++17      | [`entity::entity`](cpp/) (header-only)                     | CMake `FetchContent` or copy `cpp/include/entity/entity.hpp` |
-| Java 11+   | [`io.github.deliberatelygeneric:entityid`](java/)          | Maven / Gradle                                          |
+| Language   | Install                                                       |
+|------------|---------------------------------------------------------------|
+| Python     | `pip install entityid`                                        |
+| Node / TS  | `npm install entityid`                                        |
+| Go         | `go get github.com/deliberatelygeneric/entity/go`             |
+| Rust       | `cargo add entityid`                                          |
+| C++17      | header-only: [CMake `FetchContent`](cpp/) or copy [`entity.hpp`](cpp/include/entity/entity.hpp) |
+| Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
 
-## Usage
+## Normal IDs and secret IDs
 
-<details open>
+Entity makes two kinds of ID. **If you aren't sure which one you need, use a
+normal ID.**
+
+```
+user_0JEZkG9znAe
+└──┘ └─────────┘
+type   when it was made + which machine + a counter
+
+api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1
+└─────┘ └─────────┘└────────────────────┘
+type      same as a     22 random characters
+          normal ID     that nobody can guess
+```
+
+|                               | Normal ID: `generate()`          | Secret ID: `secret()`                    |
+|-------------------------------|----------------------------------|------------------------------------------|
+| **What it's for**             | *Naming* things                  | *Proving* someone is allowed in          |
+| **Examples**                  | users, orders, invoices, events, files, comments | API keys, password-reset links, invite links, session tokens, download links |
+| **Length after the prefix**   | 11 characters                    | 33 characters                            |
+| **Unique**                    | ✅ yes                           | ✅ yes                                   |
+| **Sorted by creation time**   | ✅ yes                           | ✅ yes                                   |
+| **Fits in a `BIGINT`**        | ✅ yes, the whole ID             | ⚠️ only its first part (the normal ID)   |
+| **Can be guessed**            | ⚠️ yes, so never use it as a password | ❌ no (about 131 bits of randomness)  |
+| **Safe to show publicly**     | ✅ in URLs, logs and emails      | ❌ treat it like a password              |
+| **How to store it**           | as-is                            | store a **hash**, show it to the user once |
+
+**The rule of thumb:** if knowing the ID should let someone *in*, it's a secret
+ID. Everything else is a normal ID.
+
+- `https://app.example.com/invoices/invoice_0JEZkG9znAf` → **normal**. The page
+  still checks that you're logged in and allowed to see that invoice.
+- `https://app.example.com/reset-password?token=pwreset_0JEZkG9znAh…` →
+  **secret**. Having the link *is* the permission, so it must be unguessable.
+
+A secret ID starts with a normal ID, so you can still read when it was created,
+and you can use that first part to look it up in your database. See
+[API keys](#issue-and-check-api-keys) for the full pattern.
+
+## Can two IDs ever be the same?
+
+**Not from the same generator.** A generator never produces the same ID twice,
+even if you create millions per second or the system clock jumps backwards.
+It carries on from where it was instead of repeating itself.
+
+**Across several processes, it depends on one setting: the node number.**
+Each running copy of your app has a node number from 0 to 1023, and that number
+is written into every ID it makes. Two processes with **different** node
+numbers can never make the same ID. Two processes with the **same** node number
+*can*, if both make an ID in the same millisecond:
+
+```python
+a = entityid.Entity(node=5)
+b = entityid.Entity(node=5)   # ⚠️ same node as a
+a.generate("user")  # 'user_09lnvBHUuVU'
+b.generate("user")  # 'user_09lnvBHUuVU'  ← duplicate, if made in the same millisecond
+```
+
+If you don't set a node number, each process picks one at random. That's fine
+for a single server, but the chance that *some* two processes pick the same
+number grows as you add more of them:
+
+| Processes running at once | Chance two share a node number |
+|---------------------------|--------------------------------|
+| 2                         | 0.1%                           |
+| 10                        | 4.3%                           |
+| 40                        | 54%                            |
+
+**The fix is one environment variable.** Give each process its own number from
+0 to 1023 and duplicates become impossible:
+
+```sh
+ENTITY_NODE_ID=7 python app.py
+```
+
+See [setting node numbers](#set-node-numbers-in-docker-and-kubernetes) for
+Docker and Kubernetes examples. As with any ID, a `PRIMARY KEY` or `UNIQUE`
+constraint in your database is a good last line of defence.
+
+## Can someone guess an ID?
+
+**Normal IDs: yes, so don't rely on them being secret.** They're made from the
+time, the node number and a counter, so if someone sees `invoice_0JEZkG9znAf`
+they can work out the IDs created just before and after it. That's fine for
+naming things. Always check permissions (*"is this user allowed to see this
+invoice?"*) and never treat a normal ID as a password.
+
+**Secret IDs: no.** The 22 random characters come from your operating system's
+cryptographically secure random generator. There are about
+2.7 × 10<sup>39</sup> possibilities. Even at a billion guesses per second,
+finding one would take on average about 40,000 billion billion years, so
+an attacker can't realistically guess a secret ID.
+
+Two things are still readable in a secret ID: its prefix and its creation time
+(from the normal part). If a secret leaks, revoke it like any other password.
+
+## Examples
+
+These examples use Python and TypeScript. Every language has the same
+functions; see [Every function, in every language](#every-function-in-every-language).
+
+### Store IDs in a database
+
+Store the number in a `BIGINT` column, and turn it into text only when you
+send it out of your API. You get small, fast indexes on the inside and readable
+IDs on the outside.
+
+```sql
+CREATE TABLE users (
+  id    BIGINT PRIMARY KEY,
+  email TEXT NOT NULL
+);
+```
+
+```python
+import entityid
+
+# Creating a user
+user_id = entityid.next_id()                     # 260387289985089536
+db.execute("INSERT INTO users (id, email) VALUES (%s, %s)", (user_id, email))
+
+# Sending it to a client
+{"id": entityid.encode("user", user_id), "email": email}
+# {"id": "user_0JEZkG9znAe", "email": "..."}
+```
+
+Prefer storing text? That works too: `generate("user")` into a `TEXT` column.
+The IDs sort correctly as text, so `ORDER BY id` still means "oldest first".
+
+### Accept an ID from a request
+
+Check the ID's type *before* touching the database. A malformed ID, or an
+`order_…` sent where a `user_…` was expected, is rejected straight away.
+
+```python
+def get_user(user_id: str):
+    if not entityid.is_valid(user_id, "user"):
+        raise NotFound("No such user")        # wrong type or malformed
+
+    row = db.fetch_one("SELECT * FROM users WHERE id = %s",
+                       (entityid.parse(user_id).value,))
+    if row is None:
+        raise NotFound("No such user")
+    return row
+```
+
+<details>
+<summary>TypeScript</summary>
+
+```ts
+import { isValid, parse } from "entityid";
+
+app.get("/users/:id", async (req, res) => {
+  if (!isValid(req.params.id, "user")) return res.status(404).send("No such user");
+
+  const user = await db.users.findById(parse(req.params.id).value); // bigint
+  if (!user) return res.status(404).send("No such user");
+  res.json(user);
+});
+```
+</details>
+
+### Issue and check API keys
+
+This pattern also works for password-reset links, invite links and session
+tokens. The idea:
+
+1. Create the key with `secret()` and **show it to the user once**.
+2. Store only a **hash** of it, never the key itself. If your database leaks,
+   the keys don't.
+3. To check a key, look the row up by the key's **normal part** (fast, uses the
+   primary key), then compare hashes.
+
+```python
+import hashlib
+import hmac
+import entityid
+
+def hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+def create_api_key(user_id: int) -> str:
+    key = entityid.secret("api_key")
+    db.execute(
+        "INSERT INTO api_keys (id, key_hash, user_id) VALUES (%s, %s, %s)",
+        (entityid.parse(key).value, hash_key(key), user_id),
+    )
+    return key  # show this to the user once; you can't get it back later
+
+def check_api_key(key: str) -> int | None:
+    """Return the user ID that owns the key, or None if the key is invalid."""
+    if not entityid.is_valid(key, "api_key") or not entityid.parse(key).secret:
+        return None
+    row = db.fetch_one("SELECT key_hash, user_id FROM api_keys WHERE id = %s",
+                       (entityid.parse(key).value,))
+    if row is None or not hmac.compare_digest(row.key_hash, hash_key(key)):
+        return None
+    return row.user_id
+```
+
+A plain SHA-256 hash is enough here. Slow hashes such as bcrypt are for
+human-chosen passwords, and a secret ID has far more randomness than any
+password. `hmac.compare_digest` compares in constant time, so response timing
+doesn't leak how much of a hash matched.
+
+<details>
+<summary>TypeScript</summary>
+
+```ts
+import { createHash, timingSafeEqual } from "node:crypto";
+import { isValid, parse, secret } from "entityid";
+
+const hashKey = (key: string) => createHash("sha256").update(key).digest();
+
+export async function createApiKey(userId: bigint): Promise<string> {
+  const key = secret("api_key");
+  await db.apiKeys.insert({ id: parse(key).value, keyHash: hashKey(key), userId });
+  return key; // show this to the user once
+}
+
+export async function checkApiKey(key: string): Promise<bigint | null> {
+  if (!isValid(key, "api_key") || !parse(key).secret) return null;
+  const row = await db.apiKeys.findById(parse(key).value);
+  if (!row || !timingSafeEqual(row.keyHash, hashKey(key))) return null;
+  return row.userId;
+}
+```
+</details>
+
+### Newest first, pagination and "created on"
+
+Because IDs grow over time, the ID *is* the creation order. Often you don't
+need a separate `created_at` column or index.
+
+```python
+# When was this created?
+entityid.parse("user_0JEZkG9znAe").datetime
+# datetime.datetime(2026, 12, 20, 12, 46, 7, 694000, tzinfo=datetime.timezone.utc)
+
+# Newest 20 users, then the next page using the last ID as a cursor
+page = db.fetch_all("SELECT * FROM users ORDER BY id DESC LIMIT 20")
+cursor = page[-1].id
+more = db.fetch_all("SELECT * FROM users WHERE id < %s ORDER BY id DESC LIMIT 20", (cursor,))
+```
+
+To find everything created after a point in time, turn the time into the
+smallest ID it could have:
+
+```python
+from datetime import datetime, timezone
+
+def first_id_at(when: datetime) -> int:
+    ms = int(when.timestamp() * 1000)
+    return (ms - entityid.DEFAULT_EPOCH) << 22
+
+since = first_id_at(datetime(2026, 1, 1, tzinfo=timezone.utc))   # 132271570944000000
+db.fetch_all("SELECT * FROM users WHERE id >= %s", (since,))     # users created in 2026
+```
+
+### Set node numbers in Docker and Kubernetes
+
+Give every running copy of your app its own `ENTITY_NODE_ID` from 0 to 1023
+([why](#can-two-ids-ever-be-the-same)).
+
+**Docker Compose:** give each service its own number. Don't combine a fixed
+number with `deploy.replicas`, because every replica would get the same one.
+
+```yaml
+services:
+  api:
+    image: my-app
+    environment:
+      ENTITY_NODE_ID: "1"
+  worker:
+    image: my-app
+    environment:
+      ENTITY_NODE_ID: "2"
+```
+
+**Kubernetes StatefulSet:** use the pod's index (Kubernetes 1.28+):
+
+```yaml
+env:
+  - name: ENTITY_NODE_ID
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+```
+
+Running a plain Deployment, or more than 1,024 copies? Hand out numbers from a
+shared counter, such as a Redis `INCR` modulo 1024 or a database lease, and
+pass the result as the `node` option when you create the generator.
+
+An invalid `ENTITY_NODE_ID` (for example `abc` or `2000`) is an error at
+startup. It's never silently ignored, so a typo can't quietly bring back the
+risk of duplicates.
+
+### Predictable IDs in tests
+
+Pass your own clock and node and the IDs are the same on every run:
+
+```python
+ids = entityid.Entity(node=1, clock=lambda: 1767225600000)  # 2026-01-01T00:00:00Z
+
+ids.generate("user")  # 'user_09lnvBHUqFE'
+ids.generate("user")  # 'user_09lnvBHUqFF'
+ids.generate("user")  # 'user_09lnvBHUqFG'
+```
+
+<details>
+<summary>TypeScript</summary>
+
+```ts
+import { Entity } from "entityid";
+
+const ids = new Entity({ node: 1, clock: () => 1767225600000 });
+ids.generate("user"); // "user_09lnvBHUqFE"
+```
+</details>
+
+### Choosing prefixes
+
+- Use the **singular name** of the thing: `user`, `invoice`, `order`.
+- Keep prefixes **short but clear**: `inv` is fine if everyone on the team
+  knows what it means.
+- Use a **different prefix for secrets** than for the things they belong to:
+  `api_key`, `pwreset`, `invite`.
+- Rules: lowercase letters and digits, starting with a letter, up to 32
+  characters. Single underscores can separate words (`api_key`, `line_item`).
+
+## Every function, in every language
+
+| What you want                       | Python                    | TypeScript             | Go                     | Rust                        |
+|-------------------------------------|---------------------------|------------------------|------------------------|-----------------------------|
+| New normal ID                       | `generate("user")`        | `generate("user")`     | `Generate("user")`     | `generate("user")?`         |
+| New secret ID                       | `secret("api_key")`       | `secret("api_key")`    | `Secret("api_key")`    | `secret("api_key")?`        |
+| New ID as a number                  | `next_id()`               | `nextId()` (bigint)    | `NextID()` (int64)     | `next_id()?` (i64)          |
+| Number → text                       | `encode("user", n)`       | `encode("user", n)`    | `Encode("user", n)`    | `encode("user", n)?`        |
+| Text → parts                        | `parse(id)`               | `parse(id)`            | `Parse(id)`            | `parse(id)?`                |
+| Check an ID (and its type)          | `is_valid(id, "user")`    | `isValid(id, "user")`  | `IsValid(id, "user")`  | `is_valid(id, Some("user"))`|
+| Your own generator                  | `Entity(node=7)`          | `new Entity({node: 7})`| `New(WithNode(7))`     | `Entity::builder().node(7).build()?` |
+
+`parse()` returns the **prefix**, the **value** (the number), the **timestamp**
+(Unix milliseconds), the **node**, the **sequence** and whether it's a
+**secret**. Invalid input always raises or returns an error. It never quietly
+returns something wrong.
+
+<details>
 <summary><b>Python</b></summary>
 
 ```python
 import entityid
 
-entityid.generate("user")        # 'user_0JEZkG9znAe'
-entityid.secret("api_key")       # 'api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1'
-entityid.next_id()               # 260387289985089536 (for a BIGINT primary key)
-entityid.encode("user", 260387289985089536)   # 'user_0JEZkG9znAe'
+entityid.generate("user")                       # 'user_0JEZkG9znAe'
+entityid.secret("api_key")                      # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
+entityid.next_id()                              # 260387289985089536
+entityid.encode("user", 260387289985089536)     # 'user_0JEZkG9znAe'
 
 p = entityid.parse("user_0JEZkG9znAe")
-p.prefix, p.node, p.sequence, p.secret  # ('user', 360, 0, False)
-p.datetime                              # datetime(2026, 12, 20, ..., tzinfo=utc)
+p.prefix, p.value, p.node, p.sequence, p.secret  # ('user', 260387289985089536, 360, 0, False)
+p.timestamp, p.datetime                          # 1797770767694, datetime(2026, 12, 20, ...)
 
-entityid.is_valid("user_0JEZkG9znAe", "user")  # True
+entityid.is_valid("user_0JEZkG9znAe")           # True
+entityid.is_valid("user_0JEZkG9znAe", "order")  # False: wrong type
 
-# Your own generator: fixed node, custom epoch or a test clock.
-ids = entityid.Entity(node=7)
-ids.generate("order")
+try:
+    entityid.parse("not an id")
+except entityid.EntityError as e:               # subclass of ValueError
+    ...
+
+ids = entityid.Entity(node=7)                   # your own generator
 ```
 </details>
 
@@ -90,21 +440,25 @@ ids.generate("order")
 <summary><b>TypeScript / Node</b></summary>
 
 ```ts
-import { generate, secret, nextId, encode, parse, isValid, Entity } from "entityid";
+import { generate, secret, nextId, encode, parse, isValid, Entity, EntityError } from "entityid";
 
 generate("user");                    // "user_0JEZkG9znAe"
-secret("api_key");                   // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
-nextId();                            // 260387289985089536n
+secret("api_key");                   // "api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1"
+nextId();                            // 260387289985089536n (a bigint: too big for a JS number)
 encode("user", 260387289985089536n); // "user_0JEZkG9znAe"
 
-const p = parse("user_0JEZkG9znAe"); // { prefix, value, timestamp, node, sequence, secret, date }
+const p = parse("user_0JEZkG9znAe");
+// { prefix: "user", value: 260387289985089536n, timestamp: 1797770767694,
+//   node: 360, sequence: 0, secret: false, date: Date }
+
 isValid("user_0JEZkG9znAe", "user"); // true
 
 const ids = new Entity({ node: 7 });
-ids.generate("order");
 ```
 
-ESM and CommonJS, with types, on Node 20+ and modern browsers.
+ESM and CommonJS, with types. Node 20+ and modern browsers. Values are
+`bigint` because 63-bit numbers don't fit in a JavaScript `number`. Send them
+to clients as text (`encode`), not as JSON numbers.
 </details>
 
 <details>
@@ -118,14 +472,14 @@ key, err := entity.Secret("api_key")
 pk, err := entity.NextID()                // int64 for a BIGINT column
 s, err := entity.Encode("user", pk)
 
-p, err := entity.Parse(id)                // p.Prefix, p.Node, p.Sequence, p.Time()
+p, err := entity.Parse(id)                // p.Prefix, p.Value, p.Node, p.Sequence, p.Secret, p.Time()
 ok := entity.IsValid(id, "user")
 
-g, err := entity.New(entity.WithNode(7))
-order := entity.MustGenerate("order")     // panics on error
-```
+if errors.Is(err, entity.ErrInvalidID) { ... }
 
-Errors work with `errors.Is`: `ErrInvalidPrefix`, `ErrInvalidID`, and so on.
+g, err := entity.New(entity.WithNode(7))  // your own generator
+order := entity.MustGenerate("order")     // panics on error; handy for constants and tests
+```
 </details>
 
 <details>
@@ -137,7 +491,7 @@ let key = entityid::secret("api_key")?;
 let pk: i64 = entityid::next_id()?;
 let s = entityid::encode("user", pk)?;
 
-let p = entityid::parse(&id)?;                 // p.prefix, p.node, p.sequence, p.system_time()
+let p = entityid::parse(&id)?;                 // p.prefix, p.value, p.node, p.sequence, p.secret, p.system_time()
 assert!(entityid::is_valid(&id, Some("user")));
 
 let ids = entityid::Entity::builder().node(7).build()?;
@@ -158,8 +512,11 @@ std::string key = entity::secret("api_key");
 int64_t pk      = entity::next_id();
 std::string s   = entity::encode("user", pk);
 
-entity::Parsed p = entity::parse(id);         // p.prefix, p.node, p.sequence, p.time_point()
+entity::Parsed p = entity::parse(id);         // p.prefix, p.value, p.node, p.sequence, p.secret, p.time_point()
 bool ok = entity::is_valid(id, "user");
+
+try { entity::parse("not an id"); }
+catch (const entity::Error& e) { /* e.code() */ }
 
 entity::Generator::Options opts;
 opts.node = 7;
@@ -169,7 +526,10 @@ ids.generate("order");
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(entity GIT_REPOSITORY https://github.com/deliberatelygeneric/entity GIT_TAG main SOURCE_SUBDIR cpp)
+FetchContent_Declare(entity
+  GIT_REPOSITORY https://github.com/deliberatelygeneric/entity
+  GIT_TAG v1.0.0
+  SOURCE_SUBDIR cpp)
 FetchContent_MakeAvailable(entity)
 target_link_libraries(app PRIVATE entity::entity)
 ```
@@ -186,7 +546,7 @@ String key = Entities.secret("api_key");
 long   pk  = Entities.nextId();
 String s   = Entities.encode("user", pk);
 
-Parsed p = Entities.parse(id);              // p.prefix(), p.node(), p.instant()
+Parsed p = Entities.parse(id);              // p.prefix(), p.value(), p.node(), p.isSecret(), p.instant()
 Entities.isValid(id, "user");               // true
 
 Entity ids = Entity.builder().node(7).build();
@@ -204,83 +564,40 @@ ids.generate("order");
 
 ## How it works
 
-Every ID wraps one 63-bit integer:
+Every ID is one 63-bit number, written as 11 characters:
 
 ```
- 0 │ timestamp: 41 bits    │ node: 10 bits │ sequence: 12 bits
-   │ ms since 2025-01-01   │ 0 – 1023      │ 0 – 4095 per ms
+ timestamp (41 bits)         node (10 bits)   counter (12 bits)
+ milliseconds since 2025     0 – 1023         0 – 4095 within each millisecond
 ```
 
-- **41-bit millisecond timestamp.** Enough for about 70 years (until 2094 with
-  the default epoch).
-- **10-bit node.** Up to 1,024 generators running at once.
-- **12-bit sequence.** 4,096 IDs per millisecond per node, or about 4 million
-  per second.
+- **Timestamp:** lasts about 70 years, until 2094.
+- **Node:** keeps different processes apart
+  ([why it matters](#can-two-ids-ever-be-the-same)).
+- **Counter:** up to 4,096 IDs per millisecond per process, about 4 million per
+  second.
 
-The integer is written in **base62** (`0-9A-Za-z`, ASCII order), padded to
-exactly 11 characters, so sorting the strings gives the same order as sorting
-the numbers.
+The number is written in **base62** (`0-9`, `A-Z`, `a-z`) and always padded to
+11 characters, so sorting the text gives the same order as sorting the numbers.
+Only letters, digits and `_` are used, so IDs are safe in URLs and you can
+select one with a double-click.
 
-**It never blocks.** When a node exhausts its 4,096 IDs in one millisecond, or
-the system clock jumps backwards, Entity borrows the next millisecond instead
-of sleeping. IDs stay unique and strictly increasing, and timestamps catch up
-with the wall clock as soon as load drops.
+**It never waits.** If a process runs out of counter values within one
+millisecond, or the system clock jumps backwards, Entity moves on to the next
+millisecond instead of pausing. IDs stay unique and in order, and the timestamp
+catches up with the real time as soon as things calm down.
 
-**Secret IDs** append 22 characters drawn uniformly (without modulo bias) from
-the OS's cryptographically secure random source. The ID stays readable and
-sortable, and it can't be guessed.
+**Secret IDs** add 22 characters picked evenly from the same 62, using the
+operating system's secure random generator.
 
-The complete, language-neutral specification is
-[**the Entity standard**](CONTRIBUTING.md#the-entity-standard).
-
-## Choosing node IDs
-
-The node keeps IDs from different machines apart. Entity picks one in this
-order:
-
-1. the `node` option you pass to a generator,
-2. the `ENTITY_NODE_ID` environment variable (`0`–`1023`),
-3. a cryptographically random node.
-
-The random default is fine for a single service or a few instances. **For
-larger deployments, set `ENTITY_NODE_ID`**, for example from a StatefulSet
-ordinal, a database lease or an instance index, so two processes never share a
-node.
-
-## Using Entity with a database
-
-Store the integer, not the string:
-
-```sql
-CREATE TABLE users (
-  id BIGINT PRIMARY KEY,   -- entityid.next_id()
-  ...
-);
-```
-
-Then `encode("user", row.id)` at your API boundary and `parse(id).value` when a
-request comes back. You get 8-byte keys, index locality and typed, readable IDs
-on the outside.
-
-If you'd rather store strings, the IDs sort correctly as text, so ordering by
-the ID column still gives creation order.
-
-## Good to know
-
-- **IDs reveal their creation time.** That's usually useful, for debugging and
-  for range queries. If creation time is sensitive, don't expose plain IDs.
-- **Secret IDs are bearer tokens.** Store them like passwords (hashed) and
-  compare them in constant time.
-- **Prefix rules:** lowercase letters and digits, starting with a letter, up to
-  32 characters, with single underscores allowed between segments (`api_key`).
-- **One generator per process.** Generators are thread-safe; share a single
-  one. The module-level helpers already do this for you.
+The exact format is defined in [**the Entity standard**](CONTRIBUTING.md#the-entity-standard),
+and every language is tested against the same shared test cases.
 
 ## Contributing
 
-Contributions are welcome, from bug reports to whole new language ports. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for setup, guidelines and the Entity standard,
-and [SECURITY.md](.github/SECURITY.md) for reporting vulnerabilities.
+Contributions are welcome, from bug reports to whole new languages. See
+[CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](.github/SECURITY.md) for
+reporting vulnerabilities privately.
 
 ## License
 
