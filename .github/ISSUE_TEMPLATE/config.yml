@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Report a security vulnerability
+    url: https://github.com/deliberatelygeneric/entity/security/advisories/new
+    about: Please report security issues privately, not as a public issue.
+  - name: 📖 Read the Entity standard
+    url: https://github.com/deliberatelygeneric/entity/blob/main/CONTRIBUTING.md#the-entity-standard
+    about: The full ID format specification.

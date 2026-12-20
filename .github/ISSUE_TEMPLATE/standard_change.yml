@@ -1,0 +1,43 @@
+name: 📐 Standard change
+description: Propose a change to the Entity ID format or generation algorithm.
+labels: ["standard"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Changes to the standard affect every user in every language. Please read
+        [Changing the standard](https://github.com/deliberatelygeneric/entity/blob/main/CONTRIBUTING.md#changing-the-standard) first.
+  - type: input
+    id: section
+    attributes:
+      label: Section(s) of the standard affected
+      placeholder: "§5 Secret part"
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: What problem does this solve, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed wording or behaviour
+    validations:
+      required: true
+  - type: dropdown
+    id: compatibility
+    attributes:
+      label: Compatibility impact
+      options:
+        - "None: clarification only"
+        - "Additive: existing IDs stay valid and decode the same"
+        - "Breaking: needs a new major version of the standard"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -1,0 +1,28 @@
+name: 🌍 New language
+description: Propose or volunteer for a new language implementation.
+labels: ["new-language"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      placeholder: "C#, Swift, Ruby, Elixir, ..."
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Proposed package name and registry
+      placeholder: "entityid on NuGet"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Secure random source, 64-bit integer support, packaging, minimum runtime version.
+  - type: checkboxes
+    id: commit
+    attributes:
+      label: Commitment
+      options:
+        - label: I'm willing to write and maintain this implementation.
+        - label: I've read the "Adding a new language" section of CONTRIBUTING.md.
