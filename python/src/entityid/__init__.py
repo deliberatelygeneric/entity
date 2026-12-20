@@ -7,11 +7,14 @@
 
 from __future__ import annotations
 
+import functools
 import os
+import random as _random
 import re
 import secrets as _secrets
 import threading
 import time
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
@@ -30,7 +33,7 @@ __all__ = [
     "secret",
 ]
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 DEFAULT_EPOCH = 1_735_689_600_000  # 2025-01-01T00:00:00Z in Unix milliseconds
@@ -167,24 +170,50 @@ def _node_from_env() -> Optional[int]:
 # --------------------------------------------------------------------------- #
 
 
+def _new_sequence_start() -> Callable[[], int]:
+    # Sequence starts are not secret, so a fast PRNG is fine. Seeding it from
+    # the OS keeps every generator's stream independent.
+    rng = _random.Random(_secrets.randbits(64))
+    return functools.partial(rng.getrandbits, SEQUENCE_BITS)
+
+
+_generators: "weakref.WeakSet[Entity]" = weakref.WeakSet()
+
+
 class Entity:
     """A thread-safe Entity ID generator.
 
     :param node: 0-1023. Defaults to ``$ENTITY_NODE_ID`` or a random value.
     :param epoch: Custom epoch in Unix milliseconds.
     :param clock: Callable returning the current Unix time in milliseconds.
+    :param sequence_start: Callable returning where the sequence starts in each
+        new millisecond (only the low 12 bits are used). Defaults to a fast
+        random generator seeded from the OS. Mainly useful in tests.
     """
 
-    __slots__ = ("node", "epoch", "_clock", "_last", "_sequence", "_lock")
+    __slots__ = (
+        "node",
+        "epoch",
+        "_clock",
+        "_start",
+        "_last",
+        "_sequence",
+        "_lock",
+        "_random_node",
+        "_random_start",
+        "__weakref__",
+    )
 
     def __init__(
         self,
         node: Optional[int] = None,
         epoch: int = DEFAULT_EPOCH,
         clock: Optional[Callable[[], int]] = None,
+        sequence_start: Optional[Callable[[], int]] = None,
     ) -> None:
         if node is None:
             node = _node_from_env()
+        self._random_node = node is None
         if node is None:
             node = _secrets.randbelow(MAX_NODE + 1)
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= MAX_NODE:
@@ -194,9 +223,21 @@ class Entity:
         self.node = node
         self.epoch = epoch
         self._clock = clock or (lambda: time.time_ns() // 1_000_000)
+        self._random_start = sequence_start is None
+        self._start = sequence_start or _new_sequence_start()
         self._last = -1
         self._sequence = 0
         self._lock = threading.Lock()
+        _generators.add(self)
+
+    def _after_fork(self) -> None:
+        # A forked child inherits its parent's random node and PRNG state, so
+        # without this every pre-forked worker would make the same IDs.
+        self._lock = threading.Lock()
+        if self._random_node:
+            self.node = _secrets.randbelow(MAX_NODE + 1)
+        if self._random_start:
+            self._start = _new_sequence_start()
 
     def next_id(self) -> int:
         """Return the next raw 63-bit integer (ideal for a BIGINT primary key)."""
@@ -206,7 +247,7 @@ class Entity:
                 raise EntityError("clock is before the epoch")
             if now > self._last:
                 self._last = now
-                self._sequence = 0
+                self._sequence = self._start() & MAX_SEQUENCE
             else:
                 self._sequence += 1
                 if self._sequence > MAX_SEQUENCE:
@@ -285,3 +326,12 @@ def is_valid(id: str, prefix: Optional[str] = None) -> bool:
     except EntityError:
         return False
     return prefix is None or parsed.prefix == prefix
+
+
+def _reinit_after_fork() -> None:
+    for g in list(_generators):
+        g._after_fork()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reinit_after_fork)

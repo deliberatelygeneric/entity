@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import threading
 from datetime import datetime, timezone
@@ -63,9 +64,10 @@ def test_base62_vectors(v):
 
 def test_generation_vector():
     gen = VECTORS["generation"]
-    ticks = iter(gen["clock"])
-    g = Entity(node=gen["node"], clock=lambda: next(ticks))
+    ticks, starts = iter(gen["clock"]), iter(gen["sequence_starts"])
+    g = Entity(node=gen["node"], clock=lambda: next(ticks), sequence_start=lambda: next(starts))
     assert [str(g.next_id()) for _ in gen["clock"]] == gen["values"]
+    assert next(starts, None) is None  # each start drawn exactly once per new millisecond
 
 
 # --------------------------------------------------------------------------- #
@@ -75,6 +77,10 @@ def test_generation_vector():
 
 def fixed(ms):
     return lambda: ms
+
+
+def zero():
+    return 0
 
 
 def test_generate_shape():
@@ -105,24 +111,108 @@ def test_secret_alphabet_is_uniformish():
 
 def test_parse_fields_roundtrip():
     now = DEFAULT_EPOCH + 1234567
-    g = Entity(node=77, clock=fixed(now))
+    g = Entity(node=77, clock=fixed(now), sequence_start=zero)
     p = g.parse(g.generate("order"))
     assert (p.prefix, p.timestamp, p.node, p.sequence, p.secret) == ("order", now, 77, 0, False)
     assert p.datetime == datetime.fromtimestamp(now / 1000, tz=timezone.utc)
 
 
 def test_sequence_increments_within_millisecond():
-    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5))
+    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5), sequence_start=zero)
     seqs = [g.next_id() & 4095 for _ in range(10)]
     assert seqs == list(range(10))
 
 
 def test_sequence_overflow_borrows_next_millisecond_without_blocking():
-    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5))
+    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5), sequence_start=zero)
     ids = [g.next_id() for _ in range(4096 * 3 + 1)]
     assert ids == sorted(ids) and len(set(ids)) == len(ids)
     last = g.parse(entityid.encode("x", ids[-1]))
     assert last.timestamp == DEFAULT_EPOCH + 8 and last.sequence == 0
+
+
+def stepping_clock(start=DEFAULT_EPOCH):
+    t = [start]
+
+    def clock():
+        t[0] += 1
+        return t[0]
+
+    return clock
+
+
+def test_sequence_starts_randomly_in_each_new_millisecond():
+    g = Entity(node=1, clock=stepping_clock())
+    starts = [g.next_id() & 4095 for _ in range(4000)]
+    assert len(set(starts)) > 2000  # ~2,500 distinct values expected out of 4,096
+    assert min(starts) < 200 and max(starts) > 3900
+
+
+def test_sequence_start_is_drawn_only_when_the_clock_moves_on():
+    calls = []
+
+    def start():
+        calls.append(1)
+        return 100
+
+    ms = [DEFAULT_EPOCH + 1]
+    g = Entity(node=1, clock=lambda: ms[0], sequence_start=start)
+    assert [g.next_id() & 4095 for _ in range(3)] == [100, 101, 102]
+    ms[0] -= 1  # clock goes backwards: no new draw
+    g.next_id()
+    ms[0] += 2  # new millisecond: one new draw
+    g.next_id()
+    assert len(calls) == 2
+
+
+def test_borrowed_millisecond_starts_at_zero():
+    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5), sequence_start=lambda: 4095)
+    first, borrowed = g.next_id(), g.next_id()
+    assert first & 4095 == 4095
+    assert borrowed >> 22 == 6 and borrowed & 4095 == 0
+
+
+def test_sequence_start_uses_low_12_bits():
+    g = Entity(node=1, clock=fixed(DEFAULT_EPOCH + 5), sequence_start=lambda: 4096 * 3 + 42)
+    assert g.next_id() & 4095 == 42
+
+
+def test_generators_sharing_a_node_rarely_collide():
+    a = Entity(node=5, clock=stepping_clock())
+    b = Entity(node=5, clock=stepping_clock())
+    same = sum(a.next_id() == b.next_id() for _ in range(4096 * 5))
+    assert same < 30  # ~5 expected; without random starts all 20,480 would collide
+
+
+def test_each_generator_has_its_own_random_stream():
+    a = Entity(node=1, clock=stepping_clock())
+    b = Entity(node=1, clock=stepping_clock())
+    assert [a.next_id() for _ in range(50)] != [b.next_id() for _ in range(50)]
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+@pytest.mark.parametrize("explicit_node", [False, True])
+def test_forked_child_redraws_random_node_and_sequence(monkeypatch, explicit_node):
+    monkeypatch.delenv("ENTITY_NODE_ID", raising=False)
+    g = Entity(node=3) if explicit_node else Entity()
+    clock = stepping_clock()
+    g._clock = clock
+    parent_node = g.node
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # child
+        os.close(read)
+        ids = [g.next_id() for _ in range(20)]
+        os.write(write, json.dumps({"node": g.node, "ids": ids}).encode())
+        os._exit(0)
+    os.close(write)
+    with os.fdopen(read) as f:
+        child = json.loads(f.read())
+    os.waitpid(pid, 0)
+    parent_ids = [g.next_id() for _ in range(20)]
+    if explicit_node:
+        assert child["node"] == parent_node == 3  # explicit nodes are never changed
+    assert child["ids"] != parent_ids
 
 
 def test_strictly_monotonic_and_sortable_strings():
