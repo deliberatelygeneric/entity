@@ -134,9 +134,20 @@ fn generation_vector() {
     let expected: Vec<i64> = gen["values"].as_array().unwrap().iter().map(int).collect();
     let tick = Arc::new(AtomicUsize::new(0));
     let (c, t) = (Arc::clone(&clock), Arc::clone(&tick));
+    let starts: Arc<Vec<u32>> = Arc::new(
+        gen["sequence_starts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| u32::try_from(int(v)).unwrap())
+            .collect(),
+    );
+    let drawn = Arc::new(AtomicUsize::new(0));
+    let (s, d) = (Arc::clone(&starts), Arc::clone(&drawn));
     let g = Entity::builder()
         .node(int(&gen["node"]) as u16)
         .clock(move || c[t.fetch_add(1, Ordering::SeqCst)])
+        .sequence_start(move || s[d.fetch_add(1, Ordering::SeqCst)])
         .build()
         .unwrap();
     let got: Vec<i64> = (0..clock.len()).map(|_| g.next_id().unwrap()).collect();
@@ -145,5 +156,10 @@ fn generation_vector() {
         tick.load(Ordering::SeqCst),
         clock.len(),
         "one clock read per ID"
+    );
+    assert_eq!(
+        drawn.load(Ordering::SeqCst),
+        starts.len(),
+        "every sequence start consumed"
     );
 }

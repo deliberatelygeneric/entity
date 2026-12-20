@@ -54,7 +54,8 @@
 //! ## Your own generator
 //!
 //! The free functions use a lazily created default generator. For a fixed
-//! node ID, a custom epoch or a test clock, build an [`Entity`]:
+//! node ID, a custom epoch, a test clock or a scripted sequence start, build
+//! an [`Entity`]:
 //!
 //! ```
 //! use entityid::Entity;
@@ -70,12 +71,23 @@
 //! In order of precedence: an explicit [`EntityBuilder::node`], the
 //! `ENTITY_NODE_ID` environment variable (an invalid value is an error), or a
 //! cryptographically random node chosen once per generator.
+//!
+//! ## Random sequence start
+//!
+//! Each time the clock moves on to a new millisecond, the 12-bit sequence
+//! starts at a random value (0-4095) instead of 0. Two generators that share
+//! a node number then collide only if they also draw the same start in the
+//! same millisecond (about 1 in 4,096), and outsiders cannot read how many
+//! IDs were made in each millisecond. When a millisecond's sequence
+//! overflows, the borrowed next millisecond starts at 0, so peak throughput
+//! stays at 4,096 IDs per millisecond. Use [`EntityBuilder::sequence_start`]
+//! to make the start deterministic in tests.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 use std::fmt;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -410,6 +422,45 @@ pub fn encode(prefix: &str, value: i64) -> Result<String, Error> {
 // ------------------------------------------------------------------------- //
 
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
+type StartFn = Box<dyn Fn() -> u32 + Send + Sync>;
+
+const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// Where the sequence starts in each new millisecond.
+enum SequenceStart {
+    /// SplitMix64 over a per-generator atomic counter, seeded from the OS.
+    /// Lock-free, fast, and independent per generator. Sequence starts are
+    /// not secret, so a non-cryptographic generator is enough.
+    Random(AtomicU64),
+    /// A user-supplied source (mainly for tests).
+    Custom(StartFn),
+}
+
+impl SequenceStart {
+    fn random() -> SequenceStart {
+        let mut seed = [0u8; 8];
+        fill_random(&mut seed);
+        SequenceStart::Random(AtomicU64::new(u64::from_le_bytes(seed)))
+    }
+
+    #[inline]
+    fn draw(&self) -> i64 {
+        let start = match self {
+            SequenceStart::Random(state) => {
+                let mut z = state
+                    .fetch_add(GOLDEN_GAMMA, Ordering::Relaxed)
+                    .wrapping_add(GOLDEN_GAMMA);
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^= z >> 31;
+                // The top bits are the best mixed.
+                (z >> 52) as u32
+            }
+            SequenceStart::Custom(f) => f(),
+        };
+        i64::from(start & u32::from(MAX_SEQUENCE))
+    }
+}
 
 /// A thread-safe, lock-free Entity ID generator.
 ///
@@ -419,10 +470,11 @@ type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 /// ```
 /// use entityid::{Entity, DEFAULT_EPOCH};
 ///
-/// // A deterministic generator for tests.
+/// // A deterministic generator for tests: fixed clock, sequence starts at 0.
 /// let ids = Entity::builder()
 ///     .node(1)
 ///     .clock(|| DEFAULT_EPOCH + 1)
+///     .sequence_start(|| 0)
 ///     .build()?;
 /// assert_eq!(ids.next_id()?, 4198400);
 /// assert_eq!(ids.next_id()?, 4198401);
@@ -433,6 +485,7 @@ pub struct Entity {
     node: u16,
     epoch: i64,
     clock: Option<Clock>,
+    start: SequenceStart,
     /// `(last_timestamp << 12) | sequence` of the last issued ID, or `-1`.
     state: AtomicI64,
 }
@@ -452,6 +505,7 @@ pub struct EntityBuilder {
     node: Option<u16>,
     epoch: i64,
     clock: Option<Clock>,
+    start: Option<StartFn>,
 }
 
 impl fmt::Debug for EntityBuilder {
@@ -460,6 +514,7 @@ impl fmt::Debug for EntityBuilder {
             .field("node", &self.node)
             .field("epoch", &self.epoch)
             .field("clock", &self.clock.as_ref().map(|_| "custom"))
+            .field("sequence_start", &self.start.as_ref().map(|_| "custom"))
             .finish()
     }
 }
@@ -470,6 +525,7 @@ impl Default for EntityBuilder {
             node: None,
             epoch: DEFAULT_EPOCH,
             clock: None,
+            start: None,
         }
     }
 }
@@ -493,6 +549,37 @@ impl EntityBuilder {
         F: Fn() -> i64 + Send + Sync + 'static,
     {
         self.clock = Some(Box::new(clock));
+        self
+    }
+
+    /// Use a custom source for where the sequence starts in each new
+    /// millisecond. Only the low 12 bits are used.
+    ///
+    /// It is called exactly once each time the clock moves on to a new
+    /// millisecond, and never otherwise. The default is a fast random
+    /// generator (SplitMix64) seeded from the OS for each generator. This is
+    /// mainly useful in tests, to make IDs reproducible.
+    ///
+    /// Under heavy contention from several threads, a drawn start can be
+    /// discarded when another thread wins the race to the new millisecond.
+    ///
+    /// ```
+    /// use entityid::{Entity, DEFAULT_EPOCH};
+    ///
+    /// let ids = Entity::builder()
+    ///     .node(0)
+    ///     .clock(|| DEFAULT_EPOCH)
+    ///     .sequence_start(|| 4100) // 4100 & 4095 == 4
+    ///     .build()?;
+    /// assert_eq!(ids.next_id()?, 4);
+    /// assert_eq!(ids.next_id()?, 5);
+    /// # Ok::<(), entityid::Error>(())
+    /// ```
+    pub fn sequence_start<F>(mut self, start: F) -> Self
+    where
+        F: Fn() -> u32 + Send + Sync + 'static,
+    {
+        self.start = Some(Box::new(start));
         self
     }
 
@@ -520,6 +607,10 @@ impl EntityBuilder {
             node,
             epoch: self.epoch,
             clock: self.clock,
+            start: match self.start {
+                Some(f) => SequenceStart::Custom(f),
+                None => SequenceStart::random(),
+            },
             state: AtomicI64::new(-1),
         })
     }
@@ -562,7 +653,9 @@ impl Entity {
     /// Return the next raw 63-bit integer, ideal for a `BIGINT` primary key.
     ///
     /// Never blocks: when the 4096 sequence numbers of a millisecond run out,
-    /// or the clock moves backwards, the next millisecond is borrowed.
+    /// or the clock moves backwards, the next millisecond is borrowed. Each
+    /// new millisecond starts its sequence at a random value; a borrowed one
+    /// starts at 0.
     ///
     /// # Errors
     ///
@@ -575,20 +668,25 @@ impl Entity {
         if now < 0 {
             return Err(Error::ClockBeforeEpoch);
         }
-        // `state` packs (last << 12) | sequence. The next state is
-        // `now << 12` if the clock moved forward, otherwise `state + 1`,
-        // which increments the sequence and carries into the timestamp on
-        // overflow. Both cases are `max(now << 12, state + 1)`.
-        let fresh = if now > MAX_TIMESTAMP {
-            None
-        } else {
-            Some(now << SEQUENCE_BITS)
-        };
+        if now > MAX_TIMESTAMP {
+            return Err(Error::Exhausted);
+        }
+        // `state` packs (last << 12) | sequence. If the clock moved on, the
+        // next state is `(now << 12) | start()`. Otherwise it is `state + 1`,
+        // which increments the sequence and, on overflow, carries into the
+        // next (borrowed) millisecond at sequence 0.
+        //
+        // The start is drawn lazily and at most once per call: a CAS retry
+        // reuses it, so single-threaded use calls `start()` exactly once per
+        // new millisecond. Under contention a drawn start may go unused.
+        let mut start: Option<i64> = None;
         let mut current = self.state.load(Ordering::Relaxed);
         loop {
-            let next = match fresh {
-                Some(f) => f.max(current + 1),
-                None => return Err(Error::Exhausted),
+            let next = if now > current >> SEQUENCE_BITS {
+                let s = *start.get_or_insert_with(|| self.start.draw());
+                (now << SEQUENCE_BITS) | s
+            } else {
+                current + 1
             };
             if next >> SEQUENCE_BITS > MAX_TIMESTAMP {
                 return Err(Error::Exhausted);

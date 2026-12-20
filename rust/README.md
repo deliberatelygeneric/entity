@@ -23,11 +23,23 @@ assert!(entityid::is_valid(&id, Some("user")));
 // Your own generator: fixed node, custom epoch or a test clock.
 let ids = entityid::Entity::builder().node(5).build()?;
 let invoice = ids.generate("invoice")?;
+
+// Fully reproducible IDs for tests: fixed clock and sequence start.
+let test_ids = entityid::Entity::builder()
+    .node(1)
+    .clock(|| entityid::DEFAULT_EPOCH + 1)
+    .sequence_start(|| 0)
+    .build()?;
+assert_eq!(test_ids.generate("acct")?, "acct_0000000HcCA");
 # Ok::<(), entityid::Error>(())
 ```
 
 * `Entity` is `Send + Sync` and lock-free; generation never blocks.
 * The node comes from `.node(..)`, then `ENTITY_NODE_ID`, then a random value.
+* Each new millisecond starts its sequence at a random value (0-4095), so two
+  generators that share a node rarely collide (about 1 in 4,096) and IDs do not
+  reveal how many were made per millisecond. `.sequence_start(..)` replaces the
+  source in tests (only the low 12 bits are used).
 * Only dependency: [`getrandom`](https://crates.io/crates/getrandom). No `unsafe`.
 * MSRV: Rust 1.70.
 

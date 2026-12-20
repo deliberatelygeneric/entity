@@ -1,14 +1,31 @@
 //! Generator behaviour, mirroring the reference test suite.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
 use entityid::{Entity, Error, ALPHABET, DEFAULT_EPOCH, MAX_VALUE};
 
+/// A fixed clock with the sequence starting at 0 in each new millisecond.
 fn fixed(ms: i64) -> Entity {
-    Entity::builder().node(1).clock(move || ms).build().unwrap()
+    Entity::builder()
+        .node(1)
+        .clock(move || ms)
+        .sequence_start(|| 0)
+        .build()
+        .unwrap()
+}
+
+/// A clock that moves on one millisecond per read.
+fn stepping(node: u16) -> Entity {
+    let t = AtomicI64::new(DEFAULT_EPOCH);
+    Entity::builder()
+        .node(node)
+        .clock(move || t.fetch_add(1, Ordering::Relaxed))
+        .build()
+        .unwrap()
 }
 
 #[test]
@@ -55,6 +72,7 @@ fn parse_fields_roundtrip() {
     let g = Entity::builder()
         .node(77)
         .clock(move || now)
+        .sequence_start(|| 0)
         .build()
         .unwrap();
     let p = g.parse(&g.generate("order").unwrap()).unwrap();
@@ -89,7 +107,7 @@ fn sequence_overflow_borrows_next_millisecond_without_blocking() {
 
 #[test]
 fn clock_moving_backwards_stays_monotonic() {
-    let ticks = Arc::new(std::sync::Mutex::new(vec![
+    let ticks = Arc::new(Mutex::new(vec![
         DEFAULT_EPOCH + 100,
         DEFAULT_EPOCH + 50,
         DEFAULT_EPOCH + 101,
@@ -199,6 +217,7 @@ fn timestamp_exhaustion() {
     let ok = Entity::builder()
         .node(0)
         .clock(|| DEFAULT_EPOCH + (1 << 41) - 1)
+        .sequence_start(|| 0)
         .build()
         .unwrap();
     assert_eq!(ok.next_id().unwrap() >> 22, (1 << 41) - 1);
@@ -280,4 +299,132 @@ fn debug_output() {
     let g = Entity::builder().node(4).build().unwrap();
     let s = format!("{g:?}");
     assert!(s.contains("node: 4") && s.contains("epoch"), "{s}");
+}
+
+fn seq(v: i64) -> i64 {
+    v & 4095
+}
+
+#[test]
+fn random_starts_vary_across_new_milliseconds() {
+    let g = stepping(1);
+    let starts: Vec<i64> = (0..4000).map(|_| seq(g.next_id().unwrap())).collect();
+    let distinct: HashSet<i64> = starts.iter().copied().collect();
+    assert!(distinct.len() > 2000, "{} distinct", distinct.len());
+    assert!(*starts.iter().min().unwrap() < 200);
+    assert!(*starts.iter().max().unwrap() > 3900);
+}
+
+#[test]
+fn start_is_drawn_only_when_the_clock_moves_on() {
+    let ticks = Arc::new(Mutex::new(vec![
+        DEFAULT_EPOCH + 10,
+        DEFAULT_EPOCH + 10,
+        DEFAULT_EPOCH + 10,
+        DEFAULT_EPOCH + 11,
+        DEFAULT_EPOCH + 5, // backwards: no new start
+        DEFAULT_EPOCH + 11,
+        DEFAULT_EPOCH + 12,
+    ]));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (t, c) = (Arc::clone(&ticks), Arc::clone(&calls));
+    let g = Entity::builder()
+        .node(0)
+        .clock(move || t.lock().unwrap().remove(0))
+        .sequence_start(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            100
+        })
+        .build()
+        .unwrap();
+    let mut seqs = Vec::new();
+    let mut expected_calls = Vec::new();
+    for _ in 0..7 {
+        seqs.push(seq(g.next_id().unwrap()));
+        expected_calls.push(calls.load(Ordering::SeqCst));
+    }
+    assert_eq!(seqs, [100, 101, 102, 100, 101, 102, 100]);
+    assert_eq!(expected_calls, [1, 1, 1, 2, 2, 2, 3]);
+}
+
+#[test]
+fn borrowed_millisecond_starts_at_zero() {
+    let g = Entity::builder()
+        .node(0)
+        .clock(|| DEFAULT_EPOCH + 7)
+        .sequence_start(|| 4094)
+        .build()
+        .unwrap();
+    let ids: Vec<i64> = (0..4).map(|_| g.next_id().unwrap()).collect();
+    let parts: Vec<(i64, i64)> = ids.iter().map(|&v| (v >> 22, seq(v))).collect();
+    assert_eq!(parts, [(7, 4094), (7, 4095), (8, 0), (8, 1)]);
+}
+
+#[test]
+fn sequence_start_uses_only_low_12_bits() {
+    for (start, want) in [(4096, 0), (4105, 9), (u32::MAX, 4095), (0x1234_5678, 0x678)] {
+        let g = Entity::builder()
+            .node(3)
+            .clock(|| DEFAULT_EPOCH)
+            .sequence_start(move || start)
+            .build()
+            .unwrap();
+        let v = g.next_id().unwrap();
+        assert_eq!(seq(v), want, "{start}");
+        assert_eq!((v >> 12) & 1023, 3, "node untouched");
+        assert_eq!(v >> 22, 0, "timestamp untouched");
+    }
+}
+
+#[test]
+fn generators_sharing_a_node_rarely_collide() {
+    let (a, b) = (stepping(7), stepping(7));
+    let n = 4096 * 5;
+    let equal = (0..n)
+        .filter(|_| a.next_id().unwrap() == b.next_id().unwrap())
+        .count();
+    // Expected about n / 4096 = 5.
+    assert!(equal < 30, "{equal} collisions");
+}
+
+#[test]
+fn default_start_streams_are_independent_per_generator() {
+    let (a, b) = (stepping(0), stepping(0));
+    let sa: Vec<i64> = (0..64).map(|_| seq(a.next_id().unwrap())).collect();
+    let sb: Vec<i64> = (0..64).map(|_| seq(b.next_id().unwrap())).collect();
+    assert_ne!(sa, sb);
+}
+
+#[test]
+fn thread_safety_with_random_starts_and_moving_clock() {
+    let t = Arc::new(AtomicI64::new(DEFAULT_EPOCH));
+    let clock = Arc::clone(&t);
+    // The clock advances one millisecond every 7 reads, so threads race to
+    // start new milliseconds as well as within one.
+    let g = Arc::new(
+        Entity::builder()
+            .node(9)
+            .clock(move || {
+                DEFAULT_EPOCH + (clock.fetch_add(1, Ordering::Relaxed) - DEFAULT_EPOCH) / 7
+            })
+            .build()
+            .unwrap(),
+    );
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let g = Arc::clone(&g);
+            thread::spawn(move || {
+                let ids: Vec<i64> = (0..20_000).map(|_| g.next_id().unwrap()).collect();
+                assert!(ids.windows(2).all(|w| w[0] < w[1]), "per-thread order");
+                ids
+            })
+        })
+        .collect();
+    let mut all = HashSet::new();
+    for h in handles {
+        for id in h.join().unwrap() {
+            assert!(all.insert(id), "duplicate {id}");
+        }
+    }
+    assert_eq!(all.len(), 160_000);
 }
