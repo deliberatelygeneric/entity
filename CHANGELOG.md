@@ -17,10 +17,29 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+### Added
+
+- **Random sequence start** (the Entity standard, §6). In every new
+  millisecond the counter starts at a random value from 0–4,095 instead of 0.
+  Two generators that share a node number now collide only about 1 in 4,096
+  times instead of always, and IDs no longer reveal how many were made in each
+  millisecond. The ID format is unchanged: every existing ID stays valid and
+  decodes the same. Peak throughput is unchanged, because borrowed
+  milliseconds still start at 0.
+- A `sequence_start` hook on every generator (`sequenceStart` in TypeScript and
+  Java, `WithSequenceStart` in Go) for reproducible IDs in tests.
+- Python: generators re-pick a random node and counter start in forked child
+  processes, so pre-forking servers don't share identical generators.
+
 ### Changed
 
 - Python: the minimum supported version is now 3.10. Python 3.9 reached end of
   life in October 2025 and can no longer be tested on current CI runners.
+- IDs generated with the default settings now have a random sequence number in
+  the first ID of each millisecond. Code that relied on it being 0 should pass
+  a `sequence_start` that returns 0.
 
 ## [1.0.0] - 2026-12-20
 
@@ -38,5 +57,6 @@ Versioning rules for Entity:
   (`github.com/deliberatelygeneric/entity/go`), Rust (`entityid`), header-only
   C++17 (`entity::entity`) and Java 11+ (`io.github.deliberatelygeneric:entityid`).
 
-[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/deliberatelygeneric/entity/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/deliberatelygeneric/entity/releases/tag/v1.0.0
