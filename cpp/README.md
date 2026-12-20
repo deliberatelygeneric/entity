@@ -6,7 +6,7 @@ Header-only C++17 port of [Entity](https://github.com/deliberatelygeneric/entity
 #include <entity/entity.hpp>
 
 std::string id  = entity::generate("user");     // "user_0JEZkG9znAe"
-std::string key = entity::secret("sk_live");    // "sk_live_0JEZkG9znAe" + 22 random chars
+std::string key = entity::secret("api_key");    // "api_key_0JEZkG9znAe" + 22 random chars
 std::int64_t pk = entity::next_id();            // raw 63-bit value for a BIGINT column
 
 entity::Parsed p = entity::parse(id);           // prefix, value, timestamp, node, sequence, secret

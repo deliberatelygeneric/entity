@@ -44,8 +44,8 @@ func ExampleEncode() {
 
 func ExampleGenerator_Secret() {
 	g, _ := entity.New(entity.WithNode(1))
-	key, _ := g.Secret("sk_live")
+	key, _ := g.Secret("api_key")
 	p, _ := g.Parse(key)
 	fmt.Println(len(key), p.Prefix, p.Secret)
-	// Output: 41 sk_live true
+	// Output: 41 api_key true
 }

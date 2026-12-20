@@ -24,7 +24,7 @@ so an ID made in Go parses in Python, sorts correctly in Postgres and renders
 the same in your TypeScript frontend.
 
 ```
-user_0JEZkG9znAe                          sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1
+user_0JEZkG9znAe                          api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1
 └──┘ └─────────┘                          └─────┘ └─────────┘└────────────────────┘
 type  when + where + counter              type    same as left  + 131 bits of randomness
 ```
@@ -70,7 +70,7 @@ type  when + where + counter              type    same as left  + 131 bits of ra
 import entityid
 
 entityid.generate("user")        # 'user_0JEZkG9znAe'
-entityid.secret("sk_live")       # 'sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1'
+entityid.secret("api_key")       # 'api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1'
 entityid.next_id()               # 260387289985089536 (for a BIGINT primary key)
 entityid.encode("user", 260387289985089536)   # 'user_0JEZkG9znAe'
 
@@ -93,7 +93,7 @@ ids.generate("order")
 import { generate, secret, nextId, encode, parse, isValid, Entity } from "entityid";
 
 generate("user");                    // "user_0JEZkG9znAe"
-secret("sk_live");                   // "sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
+secret("api_key");                   // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
 nextId();                            // 260387289985089536n
 encode("user", 260387289985089536n); // "user_0JEZkG9znAe"
 
@@ -114,7 +114,7 @@ ESM and CommonJS, with types, on Node 20+ and modern browsers.
 import entity "github.com/deliberatelygeneric/entity/go"
 
 id, err := entity.Generate("user")        // "user_0JEZkG9znAe"
-key, err := entity.Secret("sk_live")
+key, err := entity.Secret("api_key")
 pk, err := entity.NextID()                // int64 for a BIGINT column
 s, err := entity.Encode("user", pk)
 
@@ -133,7 +133,7 @@ Errors work with `errors.Is`: `ErrInvalidPrefix`, `ErrInvalidID`, and so on.
 
 ```rust
 let id = entityid::generate("user")?;          // "user_0JEZkG9znAe"
-let key = entityid::secret("sk_live")?;
+let key = entityid::secret("api_key")?;
 let pk: i64 = entityid::next_id()?;
 let s = entityid::encode("user", pk)?;
 
@@ -154,7 +154,7 @@ Lock-free, `#![forbid(unsafe_code)]`, MSRV 1.70.
 #include <entity/entity.hpp>
 
 std::string id  = entity::generate("user");   // "user_0JEZkG9znAe"
-std::string key = entity::secret("sk_live");
+std::string key = entity::secret("api_key");
 int64_t pk      = entity::next_id();
 std::string s   = entity::encode("user", pk);
 
@@ -182,7 +182,7 @@ target_link_libraries(app PRIVATE entity::entity)
 import io.github.deliberatelygeneric.entity.*;
 
 String id  = Entities.generate("user");     // "user_0JEZkG9znAe"
-String key = Entities.secret("sk_live");
+String key = Entities.secret("api_key");
 long   pk  = Entities.nextId();
 String s   = Entities.encode("user", pk);
 
@@ -272,7 +272,7 @@ the ID column still gives creation order.
 - **Secret IDs are bearer tokens.** Store them like passwords (hashed) and
   compare them in constant time.
 - **Prefix rules:** lowercase letters and digits, starting with a letter, up to
-  32 characters, with single underscores allowed between segments (`sk_live`).
+  32 characters, with single underscores allowed between segments (`api_key`).
 - **One generator per process.** Generators are thread-safe; share a single
   one. The module-level helpers already do this for you.
 

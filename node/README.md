@@ -11,7 +11,7 @@ npm install entityid
 import { generate, secret, nextId, parse, isValid, encode, Entity } from "entityid";
 
 generate("user");          // "user_0JEZkG9znAe"     sortable, 11-char body
-secret("sk_live");         // "sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
+secret("api_key");         // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
 nextId();                  // 132271570944028714n    for a BIGINT primary key
 encode("user", 132271570944028714n); // render a stored integer
 

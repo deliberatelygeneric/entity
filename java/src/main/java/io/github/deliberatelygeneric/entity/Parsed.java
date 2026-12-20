@@ -21,7 +21,7 @@ public final class Parsed {
     this.secret = secret;
   }
 
-  /** The prefix, e.g. {@code "user"} or {@code "sk_live"}. */
+  /** The prefix, e.g. {@code "user"} or {@code "api_key"}. */
   public String prefix() {
     return prefix;
   }

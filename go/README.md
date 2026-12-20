@@ -11,7 +11,7 @@ go get github.com/deliberatelygeneric/entity/go
 import entity "github.com/deliberatelygeneric/entity/go"
 
 id, err := entity.Generate("user")    // "user_0JEZkG9znAe"
-key, err := entity.Secret("sk_live")  // 11-char body + 22 random chars, for API keys
+key, err := entity.Secret("api_key")  // 11-char body + 22 random chars, for API keys
 n, err := entity.NextID()             // raw int64 for a BIGINT primary key
 s, err := entity.Encode("user", n)    // render a stored integer as an ID
 

@@ -10,7 +10,7 @@ import java.util.function.LongSupplier;
  * <pre>{@code
  * Entity ids = Entity.builder().node(5).build();
  * String user = ids.generate("user");     // "user_0JEZkG9znAe"
- * String key  = ids.secret("sk_live");    // "sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
+ * String key  = ids.secret("api_key");    // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
  * long   pk   = ids.nextId();             // 63-bit integer for a BIGINT column
  * Parsed p    = ids.parse(user);
  * }</pre>

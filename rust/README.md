@@ -13,7 +13,7 @@ entityid = "1"
 
 ```rust
 let id = entityid::generate("user")?;            // "user_0JEZkG9znAe"
-let key = entityid::secret("sk_live")?;          // "sk_live_0JEZkG9znAe" + 22 random chars
+let key = entityid::secret("api_key")?;          // "api_key_0JEZkG9znAe" + 22 random chars
 let pk: i64 = entityid::next_id()?;              // raw value for a BIGINT column
 let rendered = entityid::encode("order", pk)?;   // "order_..."
 

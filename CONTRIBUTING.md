@@ -224,7 +224,7 @@ user_0JEZkG9znAe
 └──┘ └─────────┘
 prefix   body (11 chars)
 
-sk_live_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1
+api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1
 └─────┘ └─────────┘└────────────────────┘
 prefix   body       secret (22 chars)
 ```
@@ -242,7 +242,7 @@ The two kinds are told apart by body length alone.
 - 1–32 characters.
 - MUST match `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`: lowercase ASCII letters and
   digits, starting with a letter. Single underscores MAY separate segments
-  (`sk_live`). A prefix MUST NOT start or end with `_` or contain `__`.
+  (`api_key`). A prefix MUST NOT start or end with `_` or contain `__`.
 - The body alphabet never contains `_`, so an ID is split at its **last**
   underscore.
 - A prefix is REQUIRED. It tells humans and code what an ID refers to.

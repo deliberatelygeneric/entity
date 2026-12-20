@@ -18,7 +18,7 @@
 //!  └───┴──────────────────┴──────────────┴─────────────┘
 //! ```
 //!
-//! * **Typed**: the prefix tells you what an ID refers to (`user_`, `org_`, `sk_live_`).
+//! * **Typed**: the prefix tells you what an ID refers to (`user_`, `org_`, `api_key_`).
 //! * **Sortable**: IDs with the same prefix sort by creation time, as strings *and* as integers.
 //! * **Database friendly**: the raw value fits a signed 64-bit integer (`BIGINT`).
 //! * **Fast and non-blocking**: generation never sleeps and is lock-free.
@@ -188,7 +188,7 @@ impl std::error::Error for Error {}
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Parsed {
-    /// The prefix, e.g. `"user"` or `"sk_live"`.
+    /// The prefix, e.g. `"user"` or `"api_key"`.
     pub prefix: String,
     /// The raw 63-bit integer.
     pub value: i64,
@@ -626,8 +626,8 @@ impl Entity {
     ///
     /// ```
     /// let ids = entityid::Entity::new()?;
-    /// let key = ids.secret("sk_live")?;
-    /// assert_eq!(key.len(), "sk_live_".len() + 33);
+    /// let key = ids.secret("api_key")?;
+    /// assert_eq!(key.len(), "api_key_".len() + 33);
     /// assert!(ids.parse(&key)?.secret);
     /// # Ok::<(), entityid::Error>(())
     /// ```
@@ -719,8 +719,8 @@ pub fn next_id() -> Result<i64, Error> {
 /// Decode an ID using the default epoch.
 ///
 /// ```
-/// let p = entityid::parse("sk_live_002N2QacLOB")?;
-/// assert_eq!((p.prefix.as_str(), p.node, p.sequence), ("sk_live", 1023, 4095));
+/// let p = entityid::parse("api_key_002N2QacLOB")?;
+/// assert_eq!((p.prefix.as_str(), p.node, p.sequence), ("api_key", 1023, 4095));
 /// assert!(entityid::parse("user_zzzzzzzzzzz").is_err()); // overflows 63 bits
 /// # Ok::<(), entityid::Error>(())
 /// ```
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn prefix_rules() {
-        for ok in ["a", "user", "sk_live", "v2_api_key", "a1_b2_c3"] {
+        for ok in ["a", "user", "api_key", "v2_api_key", "a1_b2_c3"] {
             assert!(valid_prefix(ok.as_bytes()), "{ok}");
         }
         for bad in ["", "_", "a_", "_a", "a__b", "A", "1a", "a-b", "a b"] {

@@ -23,7 +23,7 @@ import io.github.deliberatelygeneric.entity.*;
 
 // Static helpers backed by a lazily created default generator
 String id  = Entities.generate("user");      // "user_0JEZkG9znAe"
-String key = Entities.secret("sk_live");     // "sk_live_0JEZkG9znAe" + 22 random chars
+String key = Entities.secret("api_key");     // "api_key_0JEZkG9znAe" + 22 random chars
 long   pk  = Entities.nextId();              // 63-bit integer for a BIGINT column
 String s   = Entities.encode("user", pk);    // render a stored integer
 Parsed p   = Entities.parse(id);             // prefix, value, timestamp, node, sequence, isSecret
