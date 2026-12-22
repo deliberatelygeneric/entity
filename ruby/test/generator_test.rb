@@ -218,6 +218,25 @@ class GeneratorTest < Minitest::Test
     assert_equal 5, EntityId::Generator.new(node: 1, clock: -> { EPOCH + 5.9 }).next_id >> 22
   end
 
+  def test_works_inside_a_ractor
+    ractor = Ractor.new do
+      [EntityId.encode("user", 5), EntityId::Generator.new(node: 7).secret("user")].map { |id| EntityId.parse(id).prefix }
+    end
+    assert_equal %w[user user], ractor.respond_to?(:value) ? ractor.value : ractor.take
+  end
+
+  def test_inspect_inside_a_clock
+    generator = nil
+    generator = EntityId::Generator.new(node: 1, clock: -> { generator.inspect && EPOCH })
+    assert_equal 0, generator.next_id >> 22
+    assert_raises(FrozenError) { fixed(EPOCH).freeze.next_id }
+  end
+
+  def test_error_can_be_raised_like_any_other
+    error = assert_raises(EntityId::Error) { raise EntityId::Error, "stubbed" }
+    assert_equal ["stubbed", :invalid_id], [error.message, error.code]
+  end
+
   def test_inspect
     assert_equal "#<EntityId::Generator node=1 epoch=#{EPOCH}>", fixed(EPOCH).inspect
   end

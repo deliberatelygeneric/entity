@@ -24,7 +24,7 @@ module EntityId
     # :invalid_epoch, :clock_before_epoch or :exhausted.
     attr_reader :code
 
-    def initialize(code, message)
+    def initialize(message = nil, code: :invalid_id)
       super(message)
       @code = code
     end
@@ -48,7 +48,7 @@ module EntityId
     # \A and \z, because ^ and $ would accept extra lines.
     PREFIX = /\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z/
     BODY = /\A[0-9A-Za-z]{11}(?:[0-9A-Za-z]{22})?\z/
-    CHARS = ALPHABET.chars.freeze
+    CHARS = ALPHABET.chars.each(&:freeze).freeze # strings too, so Ractors can use it
     PAIRS = CHARS.product(CHARS).map { |pair| pair.join.freeze }.freeze # two digits at a time
     DIGITS = CHARS.each_with_index.to_h { |char, i| [char.ord, i] }.freeze
     private_constant :CHARS
@@ -60,7 +60,7 @@ module EntityId
     end
 
     def check_prefix(prefix)
-      raise Error.new(:invalid_prefix, "invalid prefix: #{prefix.inspect}") unless valid_prefix?(prefix)
+      raise Error.new("invalid prefix: #{prefix.inspect}", code: :invalid_prefix) unless valid_prefix?(prefix)
     end
 
     def format(prefix, value)
@@ -106,7 +106,7 @@ module EntityId
 
     def parse(id, epoch)
       prefix, value, secret = decoded = decode(id)
-      raise Error.new(:invalid_id, decoded) if decoded.is_a?(String)
+      raise Error.new(decoded, code: :invalid_id) if decoded.is_a?(String)
 
       Parsed.new(
         prefix: prefix, value: value, timestamp: (value >> 22) + epoch,
@@ -124,10 +124,10 @@ module EntityId
         case time
         when Integer then time
         when Time then (time.to_r * 1000).floor
-        else raise Error.new(:invalid_value, "expected a Time or Integer Unix milliseconds, got #{time.inspect}")
+        else raise Error.new("expected a Time or Integer Unix milliseconds, got #{time.inspect}", code: :invalid_value)
         end
       unless (ms - epoch).between?(0, MAX_TIMESTAMP)
-        raise Error.new(:invalid_value, "time out of range for this epoch: #{time.inspect}")
+        raise Error.new("time out of range for this epoch: #{time.inspect}", code: :invalid_value)
       end
 
       (ms - epoch) << 22
@@ -155,10 +155,10 @@ module EntityId
       node = node_from_env if node.nil?
       @random_node = node.nil?
       unless @random_node || (node.is_a?(Integer) && node.between?(0, MAX_NODE))
-        raise Error.new(:invalid_node, "node must be an Integer 0-#{MAX_NODE}, got #{node.inspect}")
+        raise Error.new("node must be an Integer 0-#{MAX_NODE}, got #{node.inspect}", code: :invalid_node)
       end
       unless epoch.is_a?(Integer) && epoch >= 0
-        raise Error.new(:invalid_epoch, "epoch must be a non-negative Integer, got #{epoch.inspect}")
+        raise Error.new("epoch must be a non-negative Integer, got #{epoch.inspect}", code: :invalid_epoch)
       end
 
       @node = node
@@ -189,7 +189,7 @@ module EntityId
       @mutex.synchronize do
         reseed if @pid != Process.pid
         now = (@clock ? whole(@clock.call, "clock") : Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)) - @epoch
-        raise Error.new(:clock_before_epoch, "clock is before the epoch") if now.negative?
+        raise Error.new("clock is before the epoch", code: :clock_before_epoch) if now.negative?
 
         last = @last
         if now > last
@@ -200,7 +200,7 @@ module EntityId
           sequence = 0
         end
         # Checked before saving, so a failed call leaves the state as it was.
-        raise Error.new(:exhausted, "timestamp space exhausted for this epoch") if last > Codec::MAX_TIMESTAMP
+        raise Error.new("timestamp space exhausted for this epoch", code: :exhausted) if last > Codec::MAX_TIMESTAMP
 
         @last = last
         @sequence = sequence
@@ -224,13 +224,15 @@ module EntityId
     # Decodes an ID using this generator's epoch.
     def parse(id) = Codec.parse(id, @epoch)
 
-    # Whether the ID is well-formed and has +prefix+, if given. Never raises.
+    # Whether the ID is well-formed and has +prefix+ (a String), if given. Never raises.
     def valid?(id, prefix = nil) = Codec.valid?(id, prefix)
 
     # Like EntityId.first_id_at, using this generator's epoch.
     def first_id_at(time) = Codec.first_id_at(time, @epoch)
 
-    def inspect = "#<#{self.class} node=#{node} epoch=#{epoch}>"
+    # Reads @node without the lock, so it is safe to call from a clock or while
+    # Ruby builds an error message.
+    def inspect = "#<#{self.class} node=#{@node} epoch=#{epoch}>"
     alias to_s inspect
 
     private
@@ -246,7 +248,7 @@ module EntityId
     def whole(number, name)
       return number.floor if number.is_a?(Numeric) && number.real? && number.finite?
 
-      raise Error.new(:invalid_value, "#{name} returned #{number.inspect}, not a number")
+      raise Error.new("#{name} returned #{number.inspect}, not a number", code: :invalid_value)
     end
 
     def node_from_env
@@ -254,7 +256,7 @@ module EntityId
       return if raw.empty?
       return raw.to_i if raw.ascii_only? && raw.match?(/\A[0-9]{1,4}\z/) && raw.to_i <= MAX_NODE
 
-      raise Error.new(:invalid_node, "ENTITY_NODE_ID must be an integer 0-#{MAX_NODE}, got #{raw.inspect}")
+      raise Error.new("ENTITY_NODE_ID must be an integer 0-#{MAX_NODE}, got #{raw.inspect}", code: :invalid_node)
     end
   end
 
@@ -274,7 +276,7 @@ module EntityId
     def encode(prefix, value)
       Codec.check_prefix(prefix)
       unless value.is_a?(Integer) && value.between?(0, MAX_VALUE)
-        raise Error.new(:invalid_value, "value out of range: #{value.inspect}")
+        raise Error.new("value out of range: #{value.inspect}", code: :invalid_value)
       end
 
       Codec.format(prefix, value)
@@ -283,7 +285,7 @@ module EntityId
     # Decodes an ID using the default epoch.
     def parse(id) = Codec.parse(id, DEFAULT_EPOCH)
 
-    # Whether the ID is well-formed and has +prefix+, if given. Never raises.
+    # Whether the ID is well-formed and has +prefix+ (a String), if given. Never raises.
     def valid?(id, prefix = nil) = Codec.valid?(id, prefix)
 
     # The smallest Integer an ID created at +time+ could have, for querying a

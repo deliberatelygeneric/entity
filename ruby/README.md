@@ -49,7 +49,9 @@ ids.generate("user")                 # => "user_09lnvBHUqFE"
   [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
 - Failures raise `EntityId::Error` (an `ArgumentError`) with a `code` such as `:invalid_id`. Messages never contain
   the ID being parsed.
+- Prefixes are strings, not symbols: `valid?(id, :user)` is always false.
 - `valid?` accepts normal and secret IDs. Check `secret?` where only one kind is allowed.
+- In a Ractor, create your own `EntityId::Generator`: the default one can't be shared between Ractors.
 - Thread-safe, no dependencies beyond the standard library, ships RBS types. Needs Ruby 3.3 or newer.
 
 ## Development

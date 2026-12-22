@@ -9,10 +9,11 @@ module EntityId
 
   class Error < ArgumentError
     attr_reader code: code
-    def initialize: (code code, String message) -> void
+    def initialize: (?String? message, ?code: code) -> void
   end
 
   class Parsed < Data
+    def self.new: (prefix: String, value: Integer, timestamp: Integer, node: Integer, sequence: Integer, secret: bool) -> Parsed
     attr_reader prefix: String
     attr_reader value: Integer
     attr_reader timestamp: Integer
