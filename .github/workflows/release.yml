@@ -9,6 +9,7 @@ name: Release
 # runs the full test suite, tags v<version> and go/v<version>, publishes to every
 # registry and creates a GitHub Release. Each registry is skipped if it already
 # has the version, so a failed release can simply be re-run with "Run workflow".
+# Packages are built from the tag, so a re-run can't pick up newer code from main.
 
 on:
   push:
@@ -25,6 +26,7 @@ concurrency:
 jobs:
   plan:
     name: Check version
+    if: github.ref == 'refs/heads/main' # "Run workflow" can be started from any branch
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -91,6 +93,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -125,6 +129,8 @@ jobs:
       id-token: write # trusted publishing
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - id: exists
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/entityid/${{ needs.plan.outputs.version }}/json")
@@ -135,7 +141,7 @@ jobs:
           python-version: "3.14"
       - if: steps.exists.outputs.published == 'false'
         run: pip install build && python -m build python --outdir dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         if: steps.exists.outputs.published == 'false'
       - if: steps.exists.outputs.published == 'true'
         run: echo "PyPI already has ${{ needs.plan.outputs.version }}"
@@ -151,14 +157,18 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - id: exists
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' -A "entity-release (github.com/deliberatelygeneric/entity)" \
             "https://crates.io/api/v1/crates/entityid/${{ needs.plan.outputs.version }}")
           echo "published=$([ "$code" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         if: steps.exists.outputs.published == 'false'
-      - uses: rust-lang/crates-io-auth-action@v1
+        with:
+          toolchain: stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         if: steps.exists.outputs.published == 'false'
         id: auth
       - if: steps.exists.outputs.published == 'false'
@@ -182,6 +192,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -224,8 +236,7 @@ jobs:
               -DaltDeploymentRepository=github::https://maven.pkg.github.com/deliberatelygeneric/entity
           fi
 
-  # The NuGet and RubyGems jobs check out the tag, not main, and skip a tag from
-  # before these packages existed.
+  # The NuGet and RubyGems jobs skip a tag from before these packages existed.
   nuget:
     name: NuGet
     needs: [plan, tag]
