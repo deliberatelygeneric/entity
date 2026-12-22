@@ -44,6 +44,9 @@ public final class Entity {
   /** Environment variable consulted when no node is given explicitly. */
   public static final String NODE_ENV = "ENTITY_NODE_ID";
 
+  /** Largest accepted epoch: keeps {@code epoch + timestamp} inside a long. */
+  private static final long MAX_EPOCH = Long.MAX_VALUE - Codec.MAX_TIMESTAMP;
+
   private static final LongSupplier SYSTEM_CLOCK = System::currentTimeMillis;
 
   private final int node;
@@ -81,10 +84,10 @@ public final class Entity {
       throw new EntityException(
           EntityException.Code.INVALID_NODE, "node must be an integer 0-" + MAX_NODE + ", got " + n);
     }
-    if (b.epoch < 0) {
+    if (b.epoch < 0 || b.epoch > MAX_EPOCH) {
       throw new EntityException(
           EntityException.Code.INVALID_EPOCH,
-          "epoch must be a non-negative integer, got " + b.epoch);
+          "epoch must be between 0 and " + MAX_EPOCH + ", got " + b.epoch);
     }
     this.node = n;
     this.epoch = b.epoch;
@@ -157,11 +160,12 @@ public final class Entity {
    */
   public long nextId() {
     synchronized (this) {
-      long now = clock.getAsLong() - epoch;
-      if (now < 0) {
+      long ms = clock.getAsLong();
+      if (ms < epoch) {
         throw new EntityException(
             EntityException.Code.CLOCK_BEFORE_EPOCH, "clock is before the epoch");
       }
+      long now = ms - epoch;
       if (now > last) {
         last = now;
         sequence = nextStart();
@@ -241,7 +245,7 @@ public final class Entity {
       return this;
     }
 
-    /** Custom epoch in Unix milliseconds (non-negative). Defaults to {@link #DEFAULT_EPOCH}. */
+    /** Custom epoch in Unix milliseconds (0 to 2^63 - 2^41). Defaults to {@link #DEFAULT_EPOCH}. */
     public Builder epoch(long epoch) {
       this.epoch = epoch;
       return this;

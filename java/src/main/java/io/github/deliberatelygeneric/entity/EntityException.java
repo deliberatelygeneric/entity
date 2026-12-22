@@ -18,7 +18,7 @@ public final class EntityException extends IllegalArgumentException {
     INVALID_ID,
     /** The node is outside 0-1023, from the builder or {@code ENTITY_NODE_ID}. */
     INVALID_NODE,
-    /** The epoch is negative. */
+    /** The epoch is negative or above 2^63 - 2^41. */
     INVALID_EPOCH,
     /** The clock reports a time earlier than the generator's epoch. */
     CLOCK_BEFORE_EPOCH,

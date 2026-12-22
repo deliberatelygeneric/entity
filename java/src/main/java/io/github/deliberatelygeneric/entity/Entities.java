@@ -16,28 +16,41 @@ public final class Entities {
 
   private Entities() {}
 
-  private static final class Holder {
-    static final Entity DEFAULT = new Entity();
-  }
+  private static volatile Entity generator;
 
-  /** The shared default generator, created on first use. */
+  /**
+   * The shared default generator, created on first use.
+   *
+   * @throws EntityException if {@code ENTITY_NODE_ID} is set but not an integer 0-1023
+   */
   public static Entity defaultGenerator() {
-    return Holder.DEFAULT;
+    // Not a static holder class: a bad ENTITY_NODE_ID would then surface as
+    // ExceptionInInitializerError and NoClassDefFoundError, not EntityException.
+    Entity g = generator;
+    if (g == null) {
+      synchronized (Entities.class) {
+        g = generator;
+        if (g == null) {
+          generator = g = new Entity();
+        }
+      }
+    }
+    return g;
   }
 
   /** A new ID from the default generator, e.g. {@code user_0JEZkG9znAe}. */
   public static String generate(String prefix) {
-    return Holder.DEFAULT.generate(prefix);
+    return defaultGenerator().generate(prefix);
   }
 
   /** A new secret ID from the default generator. */
   public static String secret(String prefix) {
-    return Holder.DEFAULT.secret(prefix);
+    return defaultGenerator().secret(prefix);
   }
 
   /** A new raw 63-bit integer from the default generator. */
   public static long nextId() {
-    return Holder.DEFAULT.nextId();
+    return defaultGenerator().nextId();
   }
 
   /**
