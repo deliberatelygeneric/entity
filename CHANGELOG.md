@@ -28,7 +28,7 @@ Versioning rules for Entity:
   as `typeof generate`, or as part of `Entity`, may now need a cast.
 - Python and Node: `EntityError` has a `code`.
 - C++: `Parsed` can be compared with `==` and `!=`.
-- Java: the jar contains the license.
+- Java: the jar contains the license. C++: so does the CMake install.
 
 ### Security
 
@@ -40,6 +40,7 @@ Versioning rules for Entity:
   still repeat the runtime's own random state; see the README. `secret()` is
   slower as a result, at roughly half a million a second.
 - Java and C++: control characters no longer reach error messages.
+- C++: `parse` errors no longer repeat the prefix of the rejected ID.
 
 ### Fixed
 
@@ -51,10 +52,14 @@ Versioning rules for Entity:
 - Go: a bad `ENTITY_NODE_ID` is no longer remembered for the life of the process.
 - Go and Java: an extreme custom clock can't produce an ID after an exhausted error.
 - Go, Rust, Java and Node: epochs too large to add a timestamp to are rejected.
-- C++: the header compiles after `<windows.h>`.
+- C++: the header compiles after `<windows.h>`. Shared libraries built with
+  hidden visibility share one default generator, where each used to have its own
+  and repeated IDs when `ENTITY_NODE_ID` was set. Creating a generator no longer
+  keeps `/dev/urandom` open, and `time_point()` reports a time it can't hold.
 - Python: a fork while the default generator was being created could hang the
   child. Copying or pickling a generator, which would repeat its IDs, is an error.
-  Custom clocks may return fractions.
+  Custom clocks may return fractions. A bad `clock` or `sequence_start` is an
+  `EntityError`, not a `TypeError`.
 - `ENTITY_VERSION_STRING` in C++ is kept in step with the package version.
 
 ### Changed
@@ -63,8 +68,7 @@ Versioning rules for Entity:
   30% (50% for a secret ID) and `is_valid` 75%.
 - Node: `isValid` is about twice as fast for a valid ID and 40 times for a
   malformed one.
-- npm: the package is published as `@deliberatelygeneric/entityid`, because
-  npm doesn't allow the unscoped name `entityid`.
+- Rust: `is_valid` no longer allocates for a valid ID.
 
 ## [1.1.0] - 2026-12-20
 
@@ -89,6 +93,8 @@ Versioning rules for Entity:
 - IDs generated with the default settings now have a random sequence number in
   the first ID of each millisecond. Code that relied on it being 0 should pass
   a `sequence_start` that returns 0.
+- npm: the package is published as `@deliberatelygeneric/entityid`, because
+  npm doesn't allow the unscoped name `entityid`.
 
 ## [1.0.0] - 2026-12-20
 

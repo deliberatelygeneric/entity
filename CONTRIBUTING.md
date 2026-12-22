@@ -70,7 +70,7 @@ You only need the toolchain for the language you're changing. CI runs them all.
 | Python   | Python 3.10+      | `cd python && pip install -e '.[test]' && pytest`              |
 | Node     | Node 20+          | `cd node && npm ci && npm test`                                |
 | Go       | Go 1.21+          | `cd go && go vet ./... && go test -race ./...`                 |
-| Rust     | Rust 1.70+        | `cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Rust     | Rust stable (the crate itself builds on 1.70) | `cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | C++      | C++17, CMake 3.16+| `cd cpp && cmake -S . -B build && cmake --build build && ctest --test-dir build` |
 | Java     | JDK 11+, Maven    | `cd java && mvn -B verify`                                     |
 | C#       | .NET SDK 10+      | `cd csharp && dotnet test`                                     |
@@ -410,7 +410,7 @@ partial result, for:
 | Condition                         | Typical name         |
 |-----------------------------------|----------------------|
 | Invalid prefix                    | `InvalidPrefix`      |
-| Malformed ID or base62 overflow   | `InvalidId`          |
+| Malformed ID or base62 overflow   | `InvalidId` (or `InvalidPrefix`, when `parse` finds a bad prefix) |
 | `encode` value outside 0…2^63−1, or `first_id_at` time out of range | `InvalidValue` (some ports use `InvalidId`) |
 | Node outside 0–1023               | `InvalidNode`        |
 | Epoch negative or too large¹     | `InvalidEpoch`       |
