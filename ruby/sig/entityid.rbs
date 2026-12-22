@@ -25,7 +25,7 @@ module EntityId
 
   class Generator
     attr_reader epoch: Integer
-    def initialize: (?node: Integer?, ?epoch: Integer, ?clock: (^() -> Integer)?, ?sequence_start: (^() -> Integer)?) -> void
+    def initialize: (?node: Integer?, ?epoch: Integer, ?clock: (^() -> Numeric)?, ?sequence_start: (^() -> Numeric)?) -> void
     def node: () -> Integer
     def next_id: () -> Integer
     def generate: (String prefix) -> String

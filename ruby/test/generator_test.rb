@@ -190,6 +190,30 @@ class GeneratorTest < Minitest::Test
     assert_raises(TypeError) { fixed(EPOCH).clone }
   end
 
+  def test_bad_clocks_and_starts_raise_entity_errors
+    [nil, "1", Float::NAN, Float::INFINITY].each do |bad|
+      [{ clock: -> { bad } }, { sequence_start: -> { bad } }].each do |options|
+        error = assert_raises(EntityId::Error) { EntityId::Generator.new(node: 1, **options).next_id }
+        assert_equal :invalid_value, error.code
+      end
+    end
+  end
+
+  def test_failed_reseed_after_fork_is_retried
+    generator = EntityId::Generator.new
+    generator.instance_variable_set(:@pid, -1) # as in a forked child
+    original = SecureRandom.method(:random_number)
+    calls = 0
+    SecureRandom.define_singleton_method(:random_number) do |*args|
+      (calls += 1) == 1 ? raise("no entropy") : original.call(*args)
+    end
+    assert_raises(RuntimeError) { generator.next_id }
+    generator.next_id
+    assert_operator calls, :>, 1
+  ensure
+    SecureRandom.define_singleton_method(:random_number, original) if original
+  end
+
   def test_fractional_clocks_are_floored
     assert_equal 5, EntityId::Generator.new(node: 1, clock: -> { EPOCH + 5.9 }).next_id >> 22
   end

@@ -188,13 +188,13 @@ module EntityId
     def next_id
       @mutex.synchronize do
         reseed if @pid != Process.pid
-        now = (@clock ? @clock.call.floor : Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)) - @epoch
+        now = (@clock ? whole(@clock.call, "clock") : Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)) - @epoch
         raise Error.new(:clock_before_epoch, "clock is before the epoch") if now.negative?
 
         last = @last
         if now > last
           last = now
-          sequence = (@sequence_start ? @sequence_start.call : @random.rand(4096)) & Codec::MAX_SEQUENCE
+          sequence = (@sequence_start ? whole(@sequence_start.call, "sequence_start") : @random.rand(4096)) & Codec::MAX_SEQUENCE
         elsif (sequence = @sequence + 1) > Codec::MAX_SEQUENCE
           last += 1
           sequence = 0
@@ -237,10 +237,16 @@ module EntityId
 
     # Sets up everything a forked child must not share with its parent.
     def reseed
-      @pid = Process.pid
       @node = SecureRandom.random_number(MAX_NODE + 1) if @random_node
       # Sequence starts are not secret, so a fast generator is fine.
       @random = Random.new(SecureRandom.random_number(1 << 64)) unless @sequence_start
+      @pid = Process.pid # last, so a failure above is retried
+    end
+
+    def whole(number, name)
+      return number.floor if number.is_a?(Numeric) && number.real? && number.finite?
+
+      raise Error.new(:invalid_value, "#{name} returned #{number.inspect}, not a number")
     end
 
     def node_from_env
