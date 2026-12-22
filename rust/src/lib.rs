@@ -148,6 +148,9 @@ const INDEX: [u8; 256] = {
 #[non_exhaustive]
 pub enum Error {
     /// The prefix is empty, too long, or not `[a-z][a-z0-9]*(_[a-z0-9]+)*`.
+    /// Holds the prefix given to `generate`, `secret` or [`encode`]. From
+    /// [`parse`] it holds `"<redacted>"`, because the text before the last
+    /// underscore of a malformed ID can contain a secret.
     InvalidPrefix(String),
     /// The string is not a well-formed Entity ID. Holds the reason.
     InvalidId(&'static str),
@@ -335,7 +338,10 @@ fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
         .rposition(|&b| b == b'_')
         .ok_or(Error::InvalidId("missing prefix separator"))?;
     let (prefix, body) = (&id[..sep], &bytes[sep + 1..]);
-    check_prefix(prefix)?;
+    if !valid_prefix(prefix.as_bytes()) {
+        // Not echoed: with stray text after a secret ID, this holds the secret.
+        return Err(Error::InvalidPrefix("<redacted>".to_owned()));
+    }
     let secret = match body.len() {
         BODY_LENGTH => false,
         n if n == BODY_LENGTH + SECRET_LENGTH => {

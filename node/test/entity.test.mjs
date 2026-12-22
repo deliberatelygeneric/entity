@@ -44,7 +44,10 @@ describe("vectors: valid", () => {
 describe("vectors: invalid", () => {
   for (const s of VECTORS.invalid) {
     test(`reject ${JSON.stringify(s)}`, () => {
-      assert.throws(() => entityid.parse(s), isEntityError);
+      assert.throws(
+        () => entityid.parse(s),
+        (err) => isEntityError(err) && !err.message.includes("0123456789ABCDEFGHIJ"),
+      );
       assert.ok(!entityid.isValid(s));
     });
   }

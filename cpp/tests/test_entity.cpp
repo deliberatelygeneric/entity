@@ -134,6 +134,11 @@ TEST(invalid_vectors) {
     const std::string& s = v.str();
     harness::Context ctx("\"" + s + "\"");
     CHECK_THROWS_CODE(entity::parse(s), Code::InvalidId);
+    try {
+      entity::parse(s);
+    } catch (const Error& e) {
+      CHECK(std::string(e.what()).find("0123456789ABCDEFGHIJ") == std::string::npos);
+    }
     CHECK(!entity::is_valid(s));
     CHECK(!entity::is_valid(s, "user"));
     ++n;

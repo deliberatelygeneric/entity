@@ -92,7 +92,8 @@ class VectorsTest {
   @ParameterizedTest
   @MethodSource("invalid")
   void invalidVectors(String s) {
-    assertThrows(EntityException.class, () -> Entities.parse(s));
+    EntityException e = assertThrows(EntityException.class, () -> Entities.parse(s));
+    assertFalse(e.getMessage().contains("0123456789ABCDEFGHIJ"), "the error leaks the secret part");
     assertFalse(Entities.isValid(s));
     assertFalse(Entities.isValid(s, "user"));
   }

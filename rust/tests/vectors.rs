@@ -83,6 +83,10 @@ fn invalid_vectors() {
             matches!(err, Error::InvalidId(_) | Error::InvalidPrefix(_)),
             "{id}: {err:?}"
         );
+        assert!(
+            !format!("{err} {err:?}").contains("0123456789ABCDEFGHIJ"),
+            "error leaks the secret part: {err:?}"
+        );
         assert!(!entityid::is_valid(id, None), "{id}");
     }
 }

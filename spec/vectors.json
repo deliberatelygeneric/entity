@@ -173,7 +173,10 @@
     "user_000000000000123456789ABCDEFGHIJK-",
     "abcdefghijklmnopqrstuvwxyz0123456_00000000000",
     "user_0000000000\u00e9",
-    "\u00fcser_00000000000"
+    "\u00fcser_00000000000",
+    "user_00000000000\n",
+    "api_key_000000000000123456789ABCDEFGHIJKL_x",
+    "api_key_000000000000123456789ABCDEFGHIJKL_"
   ],
   "invalid_prefixes": [
     "",
@@ -186,6 +189,7 @@
     "us-er",
     "us er",
     "us.er",
+    "user\n",
     "abcdefghijklmnopqrstuvwxyz0123456",
     "\u00fcser"
   ],

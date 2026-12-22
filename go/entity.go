@@ -224,7 +224,8 @@ func parse(id string, epoch int64) (Parsed, error) {
 	}
 	prefix, body := id[:sep], id[sep+1:]
 	if !validPrefix(prefix) {
-		return Parsed{}, fmt.Errorf("%w: %w: %q", ErrInvalidID, ErrInvalidPrefix, prefix)
+		// Not echoed: with stray text after a secret ID, this holds the secret.
+		return Parsed{}, fmt.Errorf("%w: %w", ErrInvalidID, ErrInvalidPrefix)
 	}
 	var secret bool
 	switch len(body) {

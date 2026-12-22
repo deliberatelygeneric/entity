@@ -98,11 +98,17 @@ invalid = [
     "abcdefghijklmnopqrstuvwxyz0123456_00000000000",
     "user_0000000000\u00e9",
     "\u00fcser_00000000000",
+    "user_00000000000\n",
+    # Text after a secret: everything before the last underscore, the secret
+    # included, sits where the prefix belongs. Errors must not echo it.
+    "api_key_" + base + "0123456789ABCDEFGHIJKL_x",
+    "api_key_" + base + "0123456789ABCDEFGHIJKL_",
 ]
 for s in invalid:
     try:
         parse(s)
-    except entityid.EntityError:
+    except entityid.EntityError as e:
+        assert "0123456789ABCDEFGHIJ" not in str(e), "error message leaks the secret part"
         continue
     raise SystemExit(f"expected invalid: {s!r}")
 
@@ -117,6 +123,7 @@ invalid_prefixes = [
     "us-er",
     "us er",
     "us.er",
+    "user\n",
     "abcdefghijklmnopqrstuvwxyz0123456",
     "\u00fcser",
 ]

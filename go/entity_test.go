@@ -121,8 +121,12 @@ func TestInvalidVectors(t *testing.T) {
 	for _, s := range loadVectors(t).Invalid {
 		s := s
 		t.Run(s, func(t *testing.T) {
-			if _, err := Parse(s); !errors.Is(err, ErrInvalidID) {
+			_, err := Parse(s)
+			if !errors.Is(err, ErrInvalidID) {
 				t.Fatalf("Parse(%q) err = %v, want ErrInvalidID", s, err)
+			}
+			if strings.Contains(err.Error(), "0123456789ABCDEFGHIJ") {
+				t.Fatalf("error leaks the secret part: %v", err)
 			}
 			if IsValid(s) {
 				t.Fatalf("IsValid(%q) = true", s)

@@ -40,8 +40,9 @@ def test_valid_vectors_encode(v):
 
 @pytest.mark.parametrize("s", VECTORS["invalid"])
 def test_invalid_vectors(s):
-    with pytest.raises(EntityError):
+    with pytest.raises(EntityError) as err:
         entityid.parse(s)
+    assert "0123456789ABCDEFGHIJ" not in str(err.value), "the error leaks the secret part"
     assert not entityid.is_valid(s)
 
 

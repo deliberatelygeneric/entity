@@ -229,7 +229,8 @@ function parseWith(id: unknown, epoch: number): Parsed {
   const sep = id.lastIndexOf("_");
   if (sep < 0) throw new EntityError("missing prefix separator in ID");
   const prefix = id.slice(0, sep);
-  if (!isValidPrefix(prefix)) throw new EntityError(`invalid prefix: ${JSON.stringify(prefix)}`);
+  // Not echoed: with stray text after a secret ID, this holds the secret.
+  if (!isValidPrefix(prefix)) throw new EntityError("invalid prefix in ID");
   const start = sep + 1;
   const len = id.length - start;
   let secret: boolean;

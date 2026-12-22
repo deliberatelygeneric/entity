@@ -80,12 +80,16 @@ class Parsed:
 # --------------------------------------------------------------------------- #
 
 
+def _valid_prefix(prefix: str) -> bool:
+    return (
+        isinstance(prefix, str)
+        and 0 < len(prefix) <= MAX_PREFIX_LENGTH
+        and _PREFIX_RE.fullmatch(prefix) is not None
+    )
+
+
 def _check_prefix(prefix: str) -> None:
-    if (
-        not isinstance(prefix, str)
-        or not 0 < len(prefix) <= MAX_PREFIX_LENGTH
-        or _PREFIX_RE.fullmatch(prefix) is None
-    ):
+    if not _valid_prefix(prefix):
         raise EntityError(f"invalid prefix: {prefix!r}")
 
 
@@ -136,7 +140,9 @@ def _parse(id: str, epoch: int) -> Parsed:
     prefix, sep, body = id.rpartition("_")
     if not sep:
         raise EntityError("missing prefix separator in ID")
-    _check_prefix(prefix)
+    if not _valid_prefix(prefix):
+        # Not echoed: with stray text after a secret ID, this holds the secret.
+        raise EntityError("invalid prefix in ID")
     if len(body) == BODY_LENGTH:
         is_secret = False
     elif len(body) == BODY_LENGTH + SECRET_LENGTH:
