@@ -32,5 +32,8 @@ test = ["pytest>=8"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/entityid"]
 
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "README.md", "LICENSE"] # the tests need ../spec, which isn't packaged
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,6 +1,9 @@
+import copy
 import json
 import os
 import pathlib
+import pickle
+import signal
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -342,6 +345,52 @@ def test_parse_rejects_non_string():
 def test_next_id_fits_signed_bigint():
     v = entityid.next_id()
     assert 0 < v <= MAX_VALUE
+
+
+def test_generators_cannot_be_copied():
+    g = Entity(node=1)
+    for duplicate in (copy.copy, copy.deepcopy, pickle.dumps):
+        with pytest.raises(TypeError, match="can't be copied"):
+            duplicate(g)
+
+
+def test_fractional_and_bad_clocks():
+    assert Entity(node=1, clock=lambda: DEFAULT_EPOCH + 5.9).next_id() >> 22 == 5
+    for bad in (None, "1", float("nan"), float("inf")):
+        with pytest.raises(EntityError):
+            Entity(node=1, clock=lambda: bad).next_id()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_fork_while_the_default_generator_is_being_created(monkeypatch):
+    monkeypatch.setattr(entityid, "_default", None)
+    with entityid._default_lock:  # as if another thread were creating it
+        pid = os.fork()
+        if pid == 0:
+            signal.alarm(5)
+            entityid.generate("user")
+            os._exit(0)
+        assert os.waitpid(pid, 0)[1] == 0
+
+
+@pytest.mark.parametrize(
+    ("code", "call"),
+    [
+        ("invalid_prefix", lambda: entityid.generate("User")),
+        ("invalid_id", lambda: entityid.parse("nope")),
+        ("invalid_value", lambda: entityid.encode("user", -1)),
+        ("invalid_value", lambda: entityid.first_id_at(0)),
+        ("invalid_node", lambda: Entity(node=-1)),
+        ("invalid_epoch", lambda: Entity(node=0, epoch=-1)),
+        ("clock_before_epoch", lambda: Entity(node=0, clock=lambda: 0).next_id()),
+        ("exhausted", lambda: Entity(node=0, clock=lambda: DEFAULT_EPOCH + (1 << 41)).next_id()),
+    ],
+)
+def test_error_codes(code, call):
+    with pytest.raises(EntityError) as err:
+        call()
+    assert err.value.code == code
+    assert pickle.loads(pickle.dumps(err.value)).code == code
 
 
 def test_error_is_value_error():

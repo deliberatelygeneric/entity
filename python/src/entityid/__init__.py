@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import functools
+import math
 import os
 import random as _random
 import re
@@ -17,7 +18,7 @@ import time
 import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional, Union
+from typing import Callable, NoReturn, Optional, Union
 
 __all__ = [
     "ALPHABET",
@@ -56,7 +57,16 @@ _INDEX = {c: i for i, c in enumerate(ALPHABET)}
 
 
 class EntityError(ValueError):
-    """Raised for invalid prefixes, malformed IDs and generator failures."""
+    """Raised for invalid prefixes, malformed IDs and generator failures.
+
+    ``code`` says which kind: ``invalid_prefix``, ``invalid_id``,
+    ``invalid_value``, ``invalid_node``, ``invalid_epoch``,
+    ``clock_before_epoch`` or ``exhausted``.
+    """
+
+    def __init__(self, message: str, code: str = "invalid_id") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -91,7 +101,7 @@ def _valid_prefix(prefix: str) -> bool:
 
 def _check_prefix(prefix: str) -> None:
     if not _valid_prefix(prefix):
-        raise EntityError(f"invalid prefix: {prefix!r}")
+        raise EntityError(f"invalid prefix: {prefix!r}", "invalid_prefix")
 
 
 def _encode62(value: int) -> str:
@@ -131,7 +141,7 @@ def encode(prefix: str, value: int) -> str:
     """Render a stored 63-bit integer as an Entity ID string."""
     _check_prefix(prefix)
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_VALUE:
-        raise EntityError(f"value out of range: {value!r}")
+        raise EntityError(f"value out of range: {value!r}", "invalid_value")
     return f"{prefix}_{_encode62(value)}"
 
 
@@ -169,14 +179,14 @@ _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 def _first_id_at(when: Union[datetime, int], epoch: int) -> int:
     if isinstance(when, datetime):
         if when.utcoffset() is None:
-            raise EntityError("datetime must have a timezone")
+            raise EntityError("datetime must have a timezone", "invalid_value")
         ms = (when - _UNIX_EPOCH) // timedelta(milliseconds=1)
     elif isinstance(when, int) and not isinstance(when, bool):
         ms = when
     else:
-        raise EntityError(f"time must be a datetime or integer Unix milliseconds, got {when!r}")
+        raise EntityError(f"time must be a datetime or integer Unix milliseconds, got {when!r}", "invalid_value")
     if not 0 <= ms - epoch <= MAX_TIMESTAMP:
-        raise EntityError(f"time out of range for this epoch: {when!r}")
+        raise EntityError(f"time out of range for this epoch: {when!r}", "invalid_value")
     return (ms - epoch) << (NODE_BITS + SEQUENCE_BITS)
 
 
@@ -185,7 +195,7 @@ def _node_from_env() -> Optional[int]:
     if raw is None or raw == "":
         return None
     if re.fullmatch(r"[0-9]{1,4}", raw) is None or int(raw) > MAX_NODE:
-        raise EntityError(f"ENTITY_NODE_ID must be an integer 0-{MAX_NODE}, got {raw!r}")
+        raise EntityError(f"ENTITY_NODE_ID must be an integer 0-{MAX_NODE}, got {raw!r}", "invalid_node")
     return int(raw)
 
 
@@ -201,6 +211,21 @@ def _new_sequence_start() -> Callable[[], int]:
     return functools.partial(rng.getrandbits, SEQUENCE_BITS)
 
 
+def _system_clock() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _whole_milliseconds(clock: Callable[[], float]) -> Callable[[], int]:
+    def read() -> int:
+        now = clock()
+        try:
+            return math.floor(now)
+        except (TypeError, ValueError, OverflowError):
+            raise EntityError(f"clock returned {now!r}, not a time in milliseconds", "invalid_value") from None
+
+    return read
+
+
 _generators: "weakref.WeakSet[Entity]" = weakref.WeakSet()
 
 
@@ -210,6 +235,7 @@ class Entity:
     :param node: 0-1023. Defaults to ``$ENTITY_NODE_ID`` or a random value.
     :param epoch: Custom epoch in Unix milliseconds.
     :param clock: Callable returning the current Unix time in milliseconds.
+        Fractions are floored.
     :param sequence_start: Callable returning where the sequence starts in each
         new millisecond (only the low 12 bits are used). Defaults to a fast
         random generator seeded from the OS. Mainly useful in tests.
@@ -232,7 +258,7 @@ class Entity:
         self,
         node: Optional[int] = None,
         epoch: int = DEFAULT_EPOCH,
-        clock: Optional[Callable[[], int]] = None,
+        clock: Optional[Callable[[], float]] = None,
         sequence_start: Optional[Callable[[], int]] = None,
     ) -> None:
         if node is None:
@@ -241,18 +267,21 @@ class Entity:
         if node is None:
             node = _secrets.randbelow(MAX_NODE + 1)
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= MAX_NODE:
-            raise EntityError(f"node must be an integer 0-{MAX_NODE}, got {node!r}")
+            raise EntityError(f"node must be an integer 0-{MAX_NODE}, got {node!r}", "invalid_node")
         if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
-            raise EntityError(f"epoch must be a non-negative integer, got {epoch!r}")
+            raise EntityError(f"epoch must be a non-negative integer, got {epoch!r}", "invalid_epoch")
         self.node = node
         self.epoch = epoch
-        self._clock = clock or (lambda: time.time_ns() // 1_000_000)
+        self._clock = _system_clock if clock is None else _whole_milliseconds(clock)
         self._random_start = sequence_start is None
         self._start = sequence_start or _new_sequence_start()
         self._last = -1
         self._sequence = 0
         self._lock = threading.Lock()
         _generators.add(self)
+
+    def __reduce__(self) -> NoReturn:  # used by copy, deepcopy and pickle
+        raise TypeError("a generator can't be copied: the copy would repeat its IDs")
 
     def _after_fork(self) -> None:
         # A forked child inherits its parent's random node and PRNG state, so
@@ -268,7 +297,7 @@ class Entity:
         with self._lock:
             now = self._clock() - self.epoch
             if now < 0:
-                raise EntityError("clock is before the epoch")
+                raise EntityError("clock is before the epoch", "clock_before_epoch")
             if now > self._last:
                 self._last = now
                 self._sequence = self._start() & MAX_SEQUENCE
@@ -278,7 +307,7 @@ class Entity:
                     self._last += 1
                     self._sequence = 0
             if self._last > MAX_TIMESTAMP:
-                raise EntityError("timestamp space exhausted for this epoch")
+                raise EntityError("timestamp space exhausted for this epoch", "exhausted")
             return (self._last << 22) | (self.node << 12) | self._sequence
 
     def generate(self, prefix: str) -> str:
@@ -370,6 +399,8 @@ def first_id_at(when: Union[datetime, int]) -> int:
 
 
 def _reinit_after_fork() -> None:
+    global _default_lock
+    _default_lock = threading.Lock()  # another thread may have held it
     for g in list(_generators):
         g._after_fork()
 
