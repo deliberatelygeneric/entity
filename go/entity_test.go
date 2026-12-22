@@ -31,7 +31,12 @@ type vectorFile struct {
 		Value   string `json:"value"`
 		Encoded string `json:"encoded"`
 	} `json:"base62"`
-	Generation struct {
+	FirstIDs []struct {
+		Timestamp int64  `json:"timestamp"`
+		Value     string `json:"value"`
+	} `json:"first_ids"`
+	InvalidTimestamps []int64 `json:"invalid_timestamps"`
+	Generation        struct {
 		Node           int      `json:"node"`
 		Clock          []int64  `json:"clock"`
 		SequenceStarts []int    `json:"sequence_starts"`
@@ -164,6 +169,49 @@ func TestBase62Vectors(t *testing.T) {
 		if err != nil || p.Value != n {
 			t.Errorf("Parse(x_%s) = %d, %v; want %d", v.Encoded, p.Value, err, n)
 		}
+	}
+}
+
+func TestFirstIDVectors(t *testing.T) {
+	vectors := loadVectors(t)
+	if len(vectors.FirstIDs) == 0 || len(vectors.InvalidTimestamps) == 0 {
+		t.Fatal("no first_ids vectors")
+	}
+	for _, v := range vectors.FirstIDs {
+		n, err := FirstIDAt(time.UnixMilli(v.Timestamp).Add(999 * time.Microsecond)) // floored
+		if err != nil || n != mustInt(t, v.Value) {
+			t.Errorf("FirstIDAt(%d) = %d, %v; want %s", v.Timestamp, n, err, v.Value)
+		}
+		s, _ := Encode("x", n)
+		if p, err := Parse(s); err != nil || p.Timestamp != v.Timestamp || p.Node != 0 || p.Sequence != 0 {
+			t.Errorf("Parse(%q) = %+v, %v", s, p, err)
+		}
+	}
+	for _, ms := range vectors.InvalidTimestamps {
+		if _, err := FirstIDAt(time.UnixMilli(ms)); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("FirstIDAt(%d) err = %v", ms, err)
+		}
+	}
+	// Far outside what UnixMilli can represent.
+	for _, when := range []time.Time{{}, time.Unix(1<<60, 0), time.Unix(-1<<60, 0)} {
+		if _, err := FirstIDAt(when); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("FirstIDAt(%v) err = %v", when.Unix(), err)
+		}
+	}
+}
+
+func TestFirstIDAtUsesGeneratorEpoch(t *testing.T) {
+	g := mustNew(t, WithNode(1), WithEpoch(1000), WithClock(fixed(1005)), WithSequenceStart(zero))
+	lo, err := g.FirstIDAt(time.UnixMilli(1005))
+	if err != nil || lo != 5<<22 {
+		t.Fatalf("lo = %d, %v", lo, err)
+	}
+	hi, _ := g.FirstIDAt(time.UnixMilli(1006))
+	if id, err := g.NextID(); err != nil || id < lo || id >= hi {
+		t.Fatalf("id %d not in [%d, %d): %v", id, lo, hi, err)
+	}
+	if _, err := g.FirstIDAt(time.UnixMilli(999)); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

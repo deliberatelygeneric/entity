@@ -270,6 +270,23 @@ func Parse(id string) (Parsed, error) { return parse(id, DefaultEpoch) }
 // the ID must also have exactly that prefix.
 func IsValid(id string, prefix ...string) bool { return isValid(id, DefaultEpoch, prefix) }
 
+func firstIDAt(t time.Time, epoch int64) (int64, error) {
+	// Compared as times, because UnixMilli overflows for extreme years.
+	if t.Before(time.UnixMilli(epoch)) || !t.Before(time.UnixMilli(epoch+MaxTimestamp).Add(time.Millisecond)) {
+		return 0, fmt.Errorf("%w: time %s does not fit this epoch", ErrInvalidValue, t)
+	}
+	return (t.UnixMilli() - epoch) << (NodeBits + SequenceBits), nil
+}
+
+// FirstIDAt returns the smallest raw integer an ID created at t could have,
+// for querying a time range on the primary key:
+//
+//	id >= FirstIDAt(start) AND id < FirstIDAt(end)
+//
+// t is floored to the millisecond. A time the default epoch can't represent
+// returns ErrInvalidValue.
+func FirstIDAt(t time.Time) (int64, error) { return firstIDAt(t, DefaultEpoch) }
+
 // --------------------------------------------------------------------------
 // Generator
 // --------------------------------------------------------------------------
@@ -500,6 +517,9 @@ func (g *Generator) Parse(id string) (Parsed, error) { return parse(id, g.epoch)
 
 // IsValid reports whether id is well-formed (and has the prefix, if given).
 func (g *Generator) IsValid(id string, prefix ...string) bool { return isValid(id, g.epoch, prefix) }
+
+// FirstIDAt is like the package-level FirstIDAt, using this generator's epoch.
+func (g *Generator) FirstIDAt(t time.Time) (int64, error) { return firstIDAt(t, g.epoch) }
 
 // --------------------------------------------------------------------------
 // Package-level convenience API

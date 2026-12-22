@@ -255,6 +255,30 @@
       "encoded": "AzL8n0Y58m7"
     }
   ],
+  "first_ids": [
+    {
+      "timestamp": 1735689600000,
+      "value": "0"
+    },
+    {
+      "timestamp": 1735689600001,
+      "value": "4194304"
+    },
+    {
+      "timestamp": 1767225600000,
+      "value": "132271570944000000"
+    },
+    {
+      "timestamp": 3934712855551,
+      "value": "9223372036850581504"
+    }
+  ],
+  "invalid_timestamps": [
+    1735689599999,
+    3934712855552,
+    0,
+    -1
+  ],
   "generation": {
     "node": 5,
     "clock": [

@@ -12,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -116,6 +117,51 @@ class VectorsTest {
     String encoded = v.get("encoded").asText();
     assertEquals("x_" + encoded, Entities.encode("x", value));
     assertEquals(value, Entities.parse("x_" + encoded).value());
+  }
+
+  static Stream<JsonNode> firstIds() {
+    return array("first_ids");
+  }
+
+  static Stream<Long> invalidTimestamps() {
+    return Stream.concat(
+        array("invalid_timestamps").map(JsonNode::asLong), Stream.of(Long.MIN_VALUE, Long.MAX_VALUE));
+  }
+
+  @ParameterizedTest
+  @MethodSource("firstIds")
+  void firstIdVectors(JsonNode v) {
+    long ms = v.get("timestamp").asLong();
+    long value = Entities.firstIdAt(ms);
+    assertEquals(Long.parseLong(v.get("value").asText()), value);
+    assertEquals(value, Entities.firstIdAt(Instant.ofEpochMilli(ms).plusNanos(999_999))); // floored
+    Parsed p = Entities.parse(Entities.encode("x", value));
+    assertEquals(ms, p.timestamp());
+    assertEquals(0, p.node());
+    assertEquals(0, p.sequence());
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidTimestamps")
+  void invalidTimestampVectors(long ms) {
+    EntityException e = assertThrows(EntityException.class, () -> Entities.firstIdAt(ms));
+    assertEquals(EntityException.Code.INVALID_ID, e.code());
+  }
+
+  @Test
+  void firstIdAtExtremeInstants() {
+    assertThrows(EntityException.class, () -> Entities.firstIdAt(Instant.MIN));
+    assertThrows(EntityException.class, () -> Entities.firstIdAt(Instant.MAX));
+  }
+
+  @Test
+  void firstIdAtUsesTheGeneratorsEpoch() {
+    Entity g =
+        Entity.builder().node(1).epoch(1000).clock(() -> 1005).sequenceStart(() -> 0).build();
+    assertEquals(5L << 22, g.firstIdAt(1005));
+    long id = g.nextId();
+    assertTrue(g.firstIdAt(1005) <= id && id < g.firstIdAt(Instant.ofEpochMilli(1006)));
+    assertThrows(EntityException.class, () -> g.firstIdAt(999));
   }
 
   @Test

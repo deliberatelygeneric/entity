@@ -2,7 +2,7 @@ import json
 import os
 import pathlib
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -61,6 +61,21 @@ def test_invalid_prefixes(prefix):
 def test_base62_vectors(v):
     assert entityid.encode("x", int(v["value"])) == "x_" + v["encoded"]
     assert entityid.parse("x_" + v["encoded"]).value == int(v["value"])
+
+
+@pytest.mark.parametrize("v", VECTORS["first_ids"], ids=lambda v: str(v["timestamp"]))
+def test_first_id_vectors(v):
+    value = entityid.first_id_at(v["timestamp"])
+    assert value == int(v["value"])
+    p = entityid.parse(entityid.encode("x", value))
+    assert (p.timestamp, p.node, p.sequence) == (v["timestamp"], 0, 0)
+    assert entityid.first_id_at(p.datetime) == value
+
+
+@pytest.mark.parametrize("ms", VECTORS["invalid_timestamps"])
+def test_invalid_timestamp_vectors(ms):
+    with pytest.raises(EntityError):
+        entityid.first_id_at(ms)
 
 
 def test_generation_vector():
@@ -246,6 +261,26 @@ def test_custom_epoch():
     id_ = g.generate("u")
     assert g.parse(id_).timestamp == epoch + 42
     assert entityid.parse(id_).timestamp == DEFAULT_EPOCH + 42  # default epoch differs
+
+
+def test_first_id_at_uses_the_generators_epoch():
+    g = Entity(node=1, epoch=1000, clock=lambda: 1005, sequence_start=lambda: 0)
+    assert g.first_id_at(1005) == 5 << 22
+    assert g.first_id_at(1005) <= g.next_id() < g.first_id_at(1006)
+    with pytest.raises(EntityError):
+        g.first_id_at(999)
+
+
+def test_first_id_at_datetimes():
+    when = datetime(2026, 1, 1, 0, 0, 0, 1999, tzinfo=timezone.utc)
+    assert entityid.first_id_at(when) == entityid.first_id_at(1767225600001)  # floored
+    assert entityid.first_id_at(when.astimezone(timezone(timedelta(hours=9)))) == entityid.first_id_at(when)
+
+
+@pytest.mark.parametrize("when", [datetime(2026, 1, 1), 1767225600000.0, float("nan"), "2026-01-01", None, True])
+def test_first_id_at_rejects_ambiguous_times(when):
+    with pytest.raises(EntityError):
+        entityid.first_id_at(when)
 
 
 def test_clock_before_epoch():

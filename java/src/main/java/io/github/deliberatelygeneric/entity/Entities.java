@@ -1,5 +1,7 @@
 package io.github.deliberatelygeneric.entity;
 
+import java.time.Instant;
+
 /**
  * Static convenience API backed by a lazily created default {@link Entity} generator (default
  * epoch, node from {@code ENTITY_NODE_ID} or random).
@@ -79,5 +81,24 @@ public final class Entities {
   /** Whether {@code id} is well-formed and has exactly {@code prefix} ({@code null}: any). */
   public static boolean isValid(String id, String prefix) {
     return Codec.isValid(id, prefix);
+  }
+
+  /**
+   * The smallest raw integer an ID created at this Unix time in milliseconds could have. Use it to
+   * query a time range on the primary key: {@code id >= firstIdAt(start) AND id < firstIdAt(end)}.
+   *
+   * @throws EntityException if the default epoch can't represent the time
+   */
+  public static long firstIdAt(long unixMillis) {
+    return Codec.firstIdAt(unixMillis, Entity.DEFAULT_EPOCH);
+  }
+
+  /**
+   * As {@link #firstIdAt(long)}, with the time floored to the millisecond.
+   *
+   * @throws EntityException if the default epoch can't represent the time
+   */
+  public static long firstIdAt(Instant when) {
+    return Codec.firstIdAt(when, Entity.DEFAULT_EPOCH);
   }
 }

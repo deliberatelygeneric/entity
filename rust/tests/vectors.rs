@@ -131,6 +131,40 @@ fn base62_vectors() {
 }
 
 #[test]
+fn first_id_vectors() {
+    let v = vectors();
+    let first = v["first_ids"].as_array().unwrap();
+    assert!(!first.is_empty());
+    for case in first {
+        let ms = int(&case["timestamp"]);
+        let value = entityid::first_id_at(ms).unwrap();
+        assert_eq!(value, int(&case["value"]));
+        let p = entityid::parse(&entityid::encode("x", value).unwrap()).unwrap();
+        assert_eq!((p.timestamp, p.node, p.sequence), (ms, 0, 0));
+    }
+    let invalid = v["invalid_timestamps"].as_array().unwrap();
+    assert!(!invalid.is_empty());
+    for ms in invalid.iter().map(int).chain([i64::MIN, i64::MAX]) {
+        assert_eq!(entityid::first_id_at(ms), Err(Error::InvalidValue(ms)));
+    }
+}
+
+#[test]
+fn first_id_at_uses_the_generators_epoch() {
+    let g = Entity::builder()
+        .node(1)
+        .epoch(1000)
+        .clock(|| 1005)
+        .sequence_start(|| 0)
+        .build()
+        .unwrap();
+    let (lo, hi) = (g.first_id_at(1005).unwrap(), g.first_id_at(1006).unwrap());
+    assert_eq!(lo, 5 << 22);
+    assert!((lo..hi).contains(&g.next_id().unwrap()));
+    assert!(g.first_id_at(999).is_err());
+}
+
+#[test]
 fn generation_vector() {
     let v = vectors();
     let gen = &v["generation"];

@@ -170,6 +170,45 @@ TEST(base62_vectors) {
   }
 }
 
+TEST(first_id_vectors) {
+  using std::chrono::microseconds;
+  using std::chrono::milliseconds;
+  using std::chrono::system_clock;
+  int n = 0;
+  for (const auto& v : vectors()["first_ids"].items) {
+    const std::int64_t ms = v["timestamp"].as_int();
+    harness::Context ctx(std::to_string(ms));
+    const std::int64_t value = entity::first_id_at(ms);
+    CHECK_EQ(value, v["value"].as_int());
+    const entity::Parsed p = entity::parse(entity::encode("x", value));
+    CHECK_EQ(p.timestamp, ms);
+    CHECK_EQ(p.node, 0);
+    CHECK_EQ(p.sequence, 0);
+    const system_clock::time_point tp(milliseconds{ms} + microseconds{999});  // floored
+    CHECK_EQ(entity::first_id_at(tp), value);
+    ++n;
+  }
+  CHECK(n >= 4);
+  n = 0;
+  for (const auto& v : vectors()["invalid_timestamps"].items) {
+    harness::Context ctx(std::to_string(v.as_int()));
+    CHECK_THROWS_CODE(entity::first_id_at(v.as_int()), Code::InvalidId);
+    ++n;
+  }
+  CHECK(n >= 4);
+  CHECK_THROWS_CODE(entity::first_id_at(std::int64_t{INT64_MIN}), Code::InvalidId);
+  CHECK_THROWS_CODE(entity::first_id_at(std::int64_t{INT64_MAX}), Code::InvalidId);
+}
+
+TEST(first_id_at_uses_the_generators_epoch) {
+  entity::Generator g(zero_start(opts(1, fixed(1005), 1000)));
+  CHECK_EQ(g.first_id_at(1005), std::int64_t{5} << 22);
+  const std::int64_t id = g.next_id();
+  CHECK(g.first_id_at(1005) <= id);
+  CHECK(id < g.first_id_at(1006));
+  CHECK_THROWS_CODE(g.first_id_at(999), Code::InvalidId);
+}
+
 TEST(generation_vector) {
   const auto& gen = vectors()["generation"];
   std::vector<std::int64_t> ticks;

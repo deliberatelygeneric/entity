@@ -270,6 +270,16 @@ function parseWith(id: unknown, epoch: number): Parsed {
   };
 }
 
+function firstIdWith(when: unknown, epoch: number): bigint {
+  const raw = when instanceof Date ? when.getTime() : when;
+  if (typeof raw !== "number") throw new EntityError("time must be a Date or Unix milliseconds");
+  const ts = Math.floor(raw) - epoch;
+  if (!(ts >= 0 && ts <= MAX_TIMESTAMP)) {
+    throw new EntityError(`time out of range for this epoch: ${raw}`);
+  }
+  return BigInt(ts) << 22n;
+}
+
 function nodeFromEnv(): number | undefined {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   const raw = proc && proc.env ? proc.env.ENTITY_NODE_ID : undefined;
@@ -397,6 +407,11 @@ export class Entity {
     return validWith(id, prefix, this.epoch);
   }
 
+  /** Like {@link firstIdAt}, using this generator's epoch. */
+  firstIdAt(when: Date | number): bigint {
+    return firstIdWith(when, this.epoch);
+  }
+
   toString(): string {
     return `Entity(node=${this.node}, epoch=${this.epoch})`;
   }
@@ -446,4 +461,16 @@ export function parse(id: string): Parsed {
 /** Whether `id` is well-formed (and has `prefix`, if given). */
 export function isValid(id: string, prefix?: string): boolean {
   return validWith(id, prefix, DEFAULT_EPOCH);
+}
+
+/**
+ * The smallest raw integer an ID created at `when` could have, for querying a
+ * time range on the primary key:
+ * `id >= firstIdAt(start) AND id < firstIdAt(end)`.
+ *
+ * `when` is a Date or Unix milliseconds, floored to the millisecond. A time the
+ * default epoch can't represent is an error.
+ */
+export function firstIdAt(when: Date | number): bigint {
+  return firstIdWith(when, DEFAULT_EPOCH);
 }

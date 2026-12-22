@@ -65,6 +65,33 @@ describe("vectors: invalid prefixes", () => {
   }
 });
 
+describe("vectors: first IDs", () => {
+  for (const v of VECTORS.first_ids) {
+    test(`first ID at ${v.timestamp}`, () => {
+      const value = entityid.firstIdAt(v.timestamp);
+      assert.equal(value, BigInt(v.value));
+      assert.equal(entityid.firstIdAt(new Date(v.timestamp)), value);
+      const p = entityid.parse(entityid.encode("x", value));
+      assert.deepEqual([p.timestamp, p.node, p.sequence], [v.timestamp, 0, 0]);
+    });
+  }
+  for (const ms of [...VECTORS.invalid_timestamps, NaN, Infinity, new Date(NaN), "1767225600000", null, undefined]) {
+    test(`no first ID at ${String(ms)}`, () => {
+      assert.throws(() => entityid.firstIdAt(ms), isEntityError);
+    });
+  }
+  test("fractions of a millisecond are floored", () => {
+    assert.equal(entityid.firstIdAt(DEFAULT_EPOCH + 1.9), entityid.firstIdAt(DEFAULT_EPOCH + 1));
+  });
+  test("a generator uses its own epoch", () => {
+    const g = new Entity({ node: 1, epoch: 1000, clock: fixed(1005), sequenceStart: zero });
+    assert.equal(g.firstIdAt(1005), 5n << 22n);
+    const id = g.nextId();
+    assert.ok(g.firstIdAt(1005) <= id && id < g.firstIdAt(1006));
+    assert.throws(() => g.firstIdAt(999), isEntityError);
+  });
+});
+
 describe("vectors: base62", () => {
   for (const v of VECTORS.base62) {
     test(`base62 ${v.value}`, () => {

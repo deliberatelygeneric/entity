@@ -16,8 +16,8 @@ import threading
 import time
 import weakref
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Callable, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional, Union
 
 __all__ = [
     "ALPHABET",
@@ -26,6 +26,7 @@ __all__ = [
     "EntityError",
     "Parsed",
     "encode",
+    "first_id_at",
     "generate",
     "is_valid",
     "next_id",
@@ -162,6 +163,23 @@ def _parse(id: str, epoch: int) -> Parsed:
     )
 
 
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _first_id_at(when: Union[datetime, int], epoch: int) -> int:
+    if isinstance(when, datetime):
+        if when.utcoffset() is None:
+            raise EntityError("datetime must have a timezone")
+        ms = (when - _UNIX_EPOCH) // timedelta(milliseconds=1)
+    elif isinstance(when, int) and not isinstance(when, bool):
+        ms = when
+    else:
+        raise EntityError(f"time must be a datetime or integer Unix milliseconds, got {when!r}")
+    if not 0 <= ms - epoch <= MAX_TIMESTAMP:
+        raise EntityError(f"time out of range for this epoch: {when!r}")
+    return (ms - epoch) << (NODE_BITS + SEQUENCE_BITS)
+
+
 def _node_from_env() -> Optional[int]:
     raw = os.environ.get("ENTITY_NODE_ID")
     if raw is None or raw == "":
@@ -284,6 +302,10 @@ class Entity:
             return False
         return prefix is None or parsed.prefix == prefix
 
+    def first_id_at(self, when: Union[datetime, int]) -> int:
+        """Like :func:`first_id_at`, using this generator's epoch."""
+        return _first_id_at(when, self.epoch)
+
     def __repr__(self) -> str:
         return f"Entity(node={self.node}, epoch={self.epoch})"
 
@@ -332,6 +354,19 @@ def is_valid(id: str, prefix: Optional[str] = None) -> bool:
     except EntityError:
         return False
     return prefix is None or parsed.prefix == prefix
+
+
+def first_id_at(when: Union[datetime, int]) -> int:
+    """Return the smallest integer an ID created at ``when`` could have.
+
+    Use it to query a time range on the primary key::
+
+        WHERE id >= first_id_at(start) AND id < first_id_at(end)
+
+    ``when`` is a timezone-aware datetime or Unix milliseconds, floored to the
+    millisecond. A time the default epoch can't represent is an error.
+    """
+    return _first_id_at(when, DEFAULT_EPOCH)
 
 
 def _reinit_after_fork() -> None:

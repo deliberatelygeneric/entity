@@ -376,6 +376,17 @@ inline std::int64_t system_clock_ms() {
   return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
+inline std::int64_t first_id_at(std::int64_t unix_ms, std::int64_t epoch) {
+  if (unix_ms < epoch || unix_ms - epoch > MAX_TIMESTAMP) {  // epoch >= 0, so no overflow
+    throw Error(Error::Code::InvalidId, "time out of range for this epoch: " + std::to_string(unix_ms));
+  }
+  return (unix_ms - epoch) << (NODE_BITS + SEQUENCE_BITS);
+}
+
+inline std::int64_t to_unix_ms(std::chrono::system_clock::time_point when) {
+  return std::chrono::floor<std::chrono::milliseconds>(when.time_since_epoch()).count();
+}
+
 }  // namespace detail
 
 // --------------------------------------------------------------------------
@@ -392,6 +403,16 @@ inline std::string encode(std::string_view prefix, std::int64_t value) {
     throw Error(Error::Code::InvalidId, "value out of range: " + std::to_string(value));
   }
   return detail::build(prefix, value);
+}
+
+/// The smallest raw integer an ID created at `unix_ms` could have, for querying a
+/// time range on the primary key: id >= first_id_at(start) AND id < first_id_at(end).
+/// Throws Error(InvalidId) for a time the default epoch can't represent.
+inline std::int64_t first_id_at(std::int64_t unix_ms) { return detail::first_id_at(unix_ms, DEFAULT_EPOCH); }
+
+/// As above, for a system_clock time point (floored to the millisecond).
+inline std::int64_t first_id_at(std::chrono::system_clock::time_point when) {
+  return first_id_at(detail::to_unix_ms(when));
 }
 
 /// Decode an ID using the default epoch. Throws Error(InvalidId) if malformed.
@@ -497,6 +518,12 @@ class Generator {
   /// Whether `id` is well-formed (and carries `prefix`, if given). Never throws.
   bool is_valid(std::string_view id, std::optional<std::string_view> prefix = std::nullopt) const noexcept {
     return detail::is_valid(id, prefix);
+  }
+
+  /// Like entity::first_id_at, using this generator's epoch.
+  std::int64_t first_id_at(std::int64_t unix_ms) const { return detail::first_id_at(unix_ms, epoch_); }
+  std::int64_t first_id_at(std::chrono::system_clock::time_point when) const {
+    return first_id_at(detail::to_unix_ms(when));
   }
 
   int node() const noexcept { return node_; }

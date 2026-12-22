@@ -1,5 +1,6 @@
 package io.github.deliberatelygeneric.entity;
 
+import java.time.Instant;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
@@ -222,6 +223,24 @@ public final class Entity {
    */
   public boolean isValid(String id, String prefix) {
     return Codec.isValid(id, prefix);
+  }
+
+  /**
+   * Like {@link Entities#firstIdAt(long)}, using this generator's epoch.
+   *
+   * @throws EntityException if this epoch can't represent the time
+   */
+  public long firstIdAt(long unixMillis) {
+    return Codec.firstIdAt(unixMillis, epoch);
+  }
+
+  /**
+   * Like {@link Entities#firstIdAt(Instant)}, using this generator's epoch.
+   *
+   * @throws EntityException if this epoch can't represent the time
+   */
+  public long firstIdAt(Instant when) {
+    return Codec.firstIdAt(when, epoch);
   }
 
   @Override
