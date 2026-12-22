@@ -476,6 +476,47 @@ test("module helpers share the default generator", () => {
   assert.ok(entityid.parse(entityid.encode("c", entityid.nextId())).node === a.node);
 });
 
+test("secrets never use random bytes fetched earlier", () => {
+  // Bytes held in memory would be repeated by every process restored from one snapshot.
+  const real = crypto.getRandomValues;
+  let bytes = 0;
+  crypto.getRandomValues = function (array) {
+    bytes += array.byteLength;
+    return real.call(crypto, array);
+  };
+  try {
+    for (let i = 0; i < 3; i++) {
+      bytes = 0;
+      entityid.secret("k");
+      assert.ok(bytes >= 22 && bytes <= 128, `${bytes} bytes`);
+    }
+  } finally {
+    crypto.getRandomValues = real;
+  }
+});
+
+test("errors carry a code", () => {
+  const code = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      assert.ok(isEntityError(err), String(err));
+      return err.code;
+    }
+    return undefined;
+  };
+  assert.equal(code(() => entityid.generate("User")), "invalid_prefix");
+  assert.equal(code(() => entityid.encode(1n, "user")), "invalid_prefix"); // swapped arguments
+  assert.equal(code(() => entityid.generate(Symbol("x"))), "invalid_prefix");
+  assert.equal(code(() => entityid.parse("nope")), "invalid_id");
+  assert.equal(code(() => entityid.encode("user", -1)), "invalid_value");
+  assert.equal(code(() => entityid.firstIdAt(0)), "invalid_value");
+  assert.equal(code(() => new Entity({ node: -1 })), "invalid_node");
+  assert.equal(code(() => new Entity({ node: 0, epoch: -1 })), "invalid_epoch");
+  assert.equal(code(() => new Entity({ node: 0, clock: fixed(0) }).nextId()), "clock_before_epoch");
+  assert.equal(code(() => new Entity({ node: 0, clock: fixed(DEFAULT_EPOCH + 2 ** 41) }).nextId()), "exhausted");
+});
+
 test("EntityError is an Error", () => {
   const err = new EntityError("boom");
   assert.ok(err instanceof Error);

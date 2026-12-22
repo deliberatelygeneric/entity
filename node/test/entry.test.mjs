@@ -35,3 +35,21 @@ test("ESM and CJS builds agree", async () => {
 test("package version matches VERSION", () => {
   assert.equal(require("@deliberatelygeneric/entityid/package.json").version, require("@deliberatelygeneric/entityid").VERSION);
 });
+
+test("ESM and CJS copies share the default generator", async () => {
+  // Two default generators in one process would both use ENTITY_NODE_ID and repeat IDs.
+  const { execFileSync } = await import("node:child_process");
+  const code = `
+    const esm = await import("@deliberatelygeneric/entityid");
+    const cjs = createRequire(import.meta.url)("@deliberatelygeneric/entityid");
+    const ids = [];
+    for (let i = 0; i < 100000; i++) ids.push(esm.nextId(), cjs.nextId());
+    console.log(ids.length - new Set(ids).size, ids.every((id, i) => i === 0 || id > ids[i - 1]));
+  `;
+  const out = execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", `import { createRequire } from "node:module";${code}`],
+    { cwd: new URL("..", import.meta.url), env: { ...process.env, ENTITY_NODE_ID: "7" }, encoding: "utf8" },
+  );
+  assert.equal(out.trim(), "0 true");
+});

@@ -35,11 +35,25 @@ const MAX_PREFIX_LENGTH = 32;
 const D4 = 62 ** 4; // 14_776_336
 const D2 = 62 * 62; // 3_844
 
+/** The kind of failure behind an {@link EntityError}. */
+export type EntityErrorCode =
+  | "invalid_prefix"
+  | "invalid_id"
+  | "invalid_value"
+  | "invalid_node"
+  | "invalid_epoch"
+  | "clock_before_epoch"
+  | "exhausted"
+  | "no_random_source";
+
 /** Thrown for invalid prefixes, malformed IDs and generator failures. */
 export class EntityError extends Error {
-  constructor(message: string) {
+  readonly code: EntityErrorCode;
+
+  constructor(message: string, code: EntityErrorCode = "invalid_id") {
     super(message);
     this.name = "EntityError";
+    this.code = code;
   }
 }
 
@@ -113,7 +127,10 @@ let lastPrefix = "";
 
 function checkPrefix(prefix: unknown): asserts prefix is string {
   if (prefix === lastPrefix && prefix !== "") return;
-  if (!isValidPrefix(prefix)) throw new EntityError(`invalid prefix: ${JSON.stringify(prefix)}`);
+  if (!isValidPrefix(prefix)) {
+    const got = typeof prefix === "string" ? JSON.stringify(prefix) : `a ${typeof prefix}, not a string`;
+    throw new EntityError(`invalid prefix: ${got}`, "invalid_prefix");
+  }
   lastPrefix = prefix;
 }
 
@@ -194,31 +211,28 @@ function chunk4(s: string, i: number): number {
   return ((digit(s, i) * 62 + digit(s, i + 1)) * 62 + digit(s, i + 2)) * 62 + digit(s, i + 3);
 }
 
-// Secure random bytes, pooled to amortise the cost of getRandomValues.
 type RandomSource = { getRandomValues<T extends ArrayBufferView>(array: T): T };
 let rng: RandomSource | undefined;
-const POOL_SIZE = 4096;
-const pool = new Uint8Array(POOL_SIZE);
-let poolPos = POOL_SIZE;
 
 function randomSource(): RandomSource {
   if (rng) return rng;
   const g = globalThis as { crypto?: RandomSource };
   if (g.crypto && typeof g.crypto.getRandomValues === "function") return (rng = g.crypto);
-  throw new EntityError("no secure random source (globalThis.crypto.getRandomValues) available");
+  throw new EntityError("no secure random source (globalThis.crypto.getRandomValues) available", "no_random_source");
 }
 
-function randomByte(): number {
-  if (poolPos === POOL_SIZE) {
-    randomSource().getRandomValues(pool);
-    poolPos = 0;
-  }
-  return pool[poolPos++];
-}
+// Refilled for every secret. Keeping spare bytes for later would be faster, but
+// processes restored from one snapshot would then all hand out the same secret.
+const scratch = new Uint8Array(SECRET_LENGTH + 10);
 
 function random62(length: number): string {
   let out = "";
-  while (out.length < length) out += BYTE_CHARS[randomByte()]; // 248 = 62 * 4: no modulo bias
+  while (out.length < length) {
+    randomSource().getRandomValues(scratch);
+    for (let i = 0; i < scratch.length && out.length < length; i++) {
+      out += BYTE_CHARS[scratch[i]]; // "" for bytes >= 248 = 62 * 4: no modulo bias
+    }
+  }
   return out;
 }
 
@@ -230,14 +244,14 @@ export function encode(prefix: string, value: bigint | number): string {
   let ts: number;
   let low: number;
   if (typeof value === "bigint") {
-    if (value < 0n || value > MAX_VALUE) throw new EntityError(`value out of range: ${value}`);
+    if (value < 0n || value > MAX_VALUE) throw new EntityError(`value out of range: ${value}`, "invalid_value");
     ts = Number(value >> 22n);
     low = Number(value & 0x3fffffn);
   } else if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
     ts = Math.floor(value / LOW);
     low = value - ts * LOW;
   } else {
-    throw new EntityError(`value out of range: ${String(value)}`);
+    throw new EntityError(`value out of range: ${String(value)}`, "invalid_value");
   }
   return prefix + "_" + encodeParts(ts, low);
 }
@@ -289,10 +303,10 @@ function parseWith(id: unknown, epoch: number): Parsed {
 
 function firstIdWith(when: unknown, epoch: number): bigint {
   const raw = when instanceof Date ? when.getTime() : when;
-  if (typeof raw !== "number") throw new EntityError("time must be a Date or Unix milliseconds");
+  if (typeof raw !== "number") throw new EntityError("time must be a Date or Unix milliseconds", "invalid_value");
   const ts = Math.floor(raw) - epoch;
   if (!(ts >= 0 && ts <= MAX_TIMESTAMP)) {
-    throw new EntityError(`time out of range for this epoch: ${raw}`);
+    throw new EntityError(`time out of range for this epoch: ${raw}`, "invalid_value");
   }
   return BigInt(ts) << 22n;
 }
@@ -302,7 +316,7 @@ function nodeFromEnv(): number | undefined {
   const raw = proc && proc.env ? proc.env.ENTITY_NODE_ID : undefined;
   if (raw === undefined || raw === "") return undefined;
   if (!/^[0-9]{1,4}$/.test(raw) || Number(raw) > MAX_NODE) {
-    throw new EntityError(`ENTITY_NODE_ID must be an integer 0-${MAX_NODE}, got ${JSON.stringify(raw)}`);
+    throw new EntityError(`ENTITY_NODE_ID must be an integer 0-${MAX_NODE}, got ${JSON.stringify(raw)}`, "invalid_node");
   }
   return Number(raw);
 }
@@ -355,17 +369,17 @@ export class Entity {
     if (node === undefined) node = nodeFromEnv();
     if (node === undefined) node = randomNode();
     if (typeof node !== "number" || !Number.isInteger(node) || node < 0 || node > MAX_NODE) {
-      throw new EntityError(`node must be an integer 0-${MAX_NODE}, got ${String(node)}`);
+      throw new EntityError(`node must be an integer 0-${MAX_NODE}, got ${String(node)}`, "invalid_node");
     }
     const epoch = opts.epoch === undefined ? DEFAULT_EPOCH : opts.epoch;
     if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0 || epoch > MAX_EPOCH) {
-      throw new EntityError(`epoch must be an integer 0-${MAX_EPOCH}, got ${String(epoch)}`);
+      throw new EntityError(`epoch must be an integer 0-${MAX_EPOCH}, got ${String(epoch)}`, "invalid_epoch");
     }
     const clock = opts.clock === undefined ? Date.now : opts.clock;
-    if (typeof clock !== "function") throw new EntityError("clock must be a function");
+    if (typeof clock !== "function") throw new EntityError("clock must be a function", "invalid_value");
     const start = opts.sequenceStart;
     if (start !== undefined && typeof start !== "function") {
-      throw new EntityError("sequenceStart must be a function");
+      throw new EntityError("sequenceStart must be a function", "invalid_value");
     }
     this.node = node;
     this.epoch = epoch;
@@ -377,13 +391,12 @@ export class Entity {
   /** Advance the state; afterwards the ID is (#last, #low + #sequence). */
   #advance(): void {
     const now = Math.floor(this.#clock()) - this.epoch;
-    if (!(now >= 0)) {
-      throw new EntityError(now < 0 ? "clock is before the epoch" : "clock returned a non-number");
-    }
+    if (now < 0) throw new EntityError("clock is before the epoch", "clock_before_epoch");
+    if (Number.isNaN(now)) throw new EntityError("clock returned a non-number", "invalid_value");
     if (now > this.#last) {
       const start = this.#start();
       if (!Number.isInteger(start)) {
-        throw new EntityError(`sequenceStart returned a non-integer: ${String(start)}`);
+        throw new EntityError(`sequenceStart returned a non-integer: ${String(start)}`, "invalid_value");
       }
       this.#last = now;
       this.#sequence = start & MAX_SEQUENCE;
@@ -391,7 +404,7 @@ export class Entity {
       this.#last += 1;
       this.#sequence = 0;
     }
-    if (this.#last > MAX_TIMESTAMP) throw new EntityError("timestamp space exhausted for this epoch");
+    if (this.#last > MAX_TIMESTAMP) throw new EntityError("timestamp space exhausted for this epoch", "exhausted");
   }
 
   /** Return the next raw 63-bit integer (ideal for a BIGINT primary key). */
@@ -455,10 +468,15 @@ function validWith(id: unknown, prefix: string | undefined, epoch: number): bool
 // Module-level convenience API
 // --------------------------------------------------------------------------- //
 
+// `import` and `require` load separate copies of this module. The copies share
+// one default generator, because two would both use ENTITY_NODE_ID and repeat IDs.
+const SHARED = Symbol.for("@deliberatelygeneric/entityid/default-generator");
 let defaultGenerator: Entity | undefined;
 
 function gen(): Entity {
-  return defaultGenerator || (defaultGenerator = new Entity());
+  if (defaultGenerator) return defaultGenerator;
+  const shared = globalThis as { [SHARED]?: Entity };
+  return (defaultGenerator = shared[SHARED] ??= new Entity());
 }
 
 /** Return a new ID from the default generator. */
