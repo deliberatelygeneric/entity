@@ -54,8 +54,8 @@ go/                    Go                          (github.com/deliberatelygener
 rust/                  Rust                        (crates.io: entityid)
 cpp/                   header-only C++17           (CMake: entity::entity)
 java/                  Java 11+                    (Maven: io.github.deliberatelygeneric:entityid)
-csharp/                C#, .NET 10+                (NuGet: EntityId, not published yet)
-ruby/                  Ruby 3.3+                   (RubyGems: entityid, not published yet)
+csharp/                C#, .NET 10+                (NuGet: EntityId)
+ruby/                  Ruby 3.3+                   (RubyGems: entityid)
 ```
 
 **Python is the reference implementation.** It is the one used to generate the

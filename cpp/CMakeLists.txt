@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(entity
-  VERSION 1.1.0
+  VERSION 1.2.0
   DESCRIPTION "Pragmatic, friendly and efficient unique identifiers"
   HOMEPAGE_URL "https://github.com/deliberatelygeneric/entity"
   LANGUAGES CXX)

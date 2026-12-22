@@ -51,9 +51,9 @@
 #endif
 
 #define ENTITY_VERSION_MAJOR 1
-#define ENTITY_VERSION_MINOR 1
+#define ENTITY_VERSION_MINOR 2
 #define ENTITY_VERSION_PATCH 0
-#define ENTITY_VERSION_STRING "1.1.0"
+#define ENTITY_VERSION_STRING "1.2.0"
 
 namespace entity {
 

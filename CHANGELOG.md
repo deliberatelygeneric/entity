@@ -17,10 +17,12 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
 ### Added
 
-- **C#** (.NET 10+) and **Ruby** (3.3+) implementations. They live in `csharp/`
-  and `ruby/` and aren't on NuGet or RubyGems yet.
+- **C#** (.NET 10+, `EntityId` on NuGet) and **Ruby** (3.3+, `entityid` on
+  RubyGems) implementations.
 - `first_id_at` (`firstIdAt`, `FirstIDAt`, `FirstIdAt`) in every language: the
   smallest ID a time can have, for querying by creation time on the primary key.
 - TypeScript: opt-in `Id<"user">` types, so the compiler catches an order ID
@@ -112,6 +114,7 @@ Versioning rules for Entity:
   (`github.com/deliberatelygeneric/entity/go`), Rust (`entityid`), header-only
   C++17 (`entity::entity`) and Java 11+ (`io.github.deliberatelygeneric:entityid`).
 
-[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/deliberatelygeneric/entity/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/deliberatelygeneric/entity/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/deliberatelygeneric/entity/releases/tag/v1.0.0

@@ -54,7 +54,7 @@ Secrets come from `getentropy(3)` where it exists (Linux, macOS, the BSDs), else
 include(FetchContent)
 FetchContent_Declare(entity
   GIT_REPOSITORY https://github.com/deliberatelygeneric/entity.git
-  GIT_TAG        v1.1.0
+  GIT_TAG        v1.2.0
   SOURCE_SUBDIR  cpp)
 FetchContent_MakeAvailable(entity)
 

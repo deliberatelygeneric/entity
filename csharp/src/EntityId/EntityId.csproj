@@ -5,7 +5,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <PackageId>EntityId</PackageId>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Authors>Deliberately Generic</Authors>
     <Description>Pragmatic, friendly and efficient unique identifiers: prefixed, sortable, 63-bit IDs like user_0JEZkG9znAe.</Description>
     <PackageTags>id;identifier;unique;sortable;prefix;base62;snowflake</PackageTags>
