@@ -37,6 +37,7 @@ NODE_JSON = ["node/package.json", "node/package-lock.json"]
 DOCS = [
     ("README.md", r"(<version>)[^<]+(</version>)"),
     ("README.md", r"(GIT_TAG v)[0-9.]+()"),
+    ("cpp/README.md", r"(GIT_TAG        v)[0-9.]+()"),
     ("java/README.md", r"(<version>)[^<]+(</version>)"),
 ]
 
