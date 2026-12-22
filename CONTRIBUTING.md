@@ -76,7 +76,7 @@ You only need the toolchain for the language you're changing. CI runs them all.
 | C#       | .NET SDK 10+      | `cd csharp && dotnet test`                                     |
 | Ruby     | Ruby 3.3+         | `cd ruby && bundle install && bundle exec rake test`           |
 
-Benchmarks: `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
+Benchmarks: `python bench/bench.py` (Python), `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
 `cargo run --release --example bench` (Rust), the `bench` target (C++), the
 `Bench` class (Java), `bench/EntityId.Bench` (C#) and `bench/bench.rb` (Ruby). See each package's README.
 
@@ -147,8 +147,19 @@ Releases are automatic. To cut one, a maintainer:
 The [release workflow](.github/workflows/release.yml) then runs the full test
 suite, tags `vX.Y.Z` and `go/vX.Y.Z`, and publishes to npm, PyPI, crates.io,
 Maven Central and GitHub Packages, then creates a GitHub Release from the
-changelog. C# and Ruby have no publishing jobs yet. A registry that already has the version is skipped, so a failed
-release can be finished with **Actions → Release → Run workflow**.
+changelog. It publishes to NuGet and RubyGems too, once they are set up (below).
+A registry that already has the version is skipped, so a failed release can be
+finished with **Actions → Release → Run workflow**.
+
+NuGet and RubyGems need setting up once, before the first release that includes
+C# and Ruby. Until then those two jobs fail and the others still publish:
+
+- **NuGet**: add a trusted publishing policy for repository
+  `deliberatelygeneric/entity` and workflow `release.yml`, then set the
+  repository variable `NUGET_USER` to the nuget.org username.
+- **RubyGems**: add a pending trusted publisher for the gem `entityid` with the
+  same repository and workflow, then set the repository variable
+  `RUBYGEMS_OWNER_ID` to the account ID shown on that page.
 
 A major version also needs the Go module path to end in `/vN`. The bump refuses to
 run until `go/go.mod` says so.

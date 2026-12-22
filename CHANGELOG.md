@@ -37,8 +37,8 @@ Versioning rules for Entity:
 - Node: secret IDs always use freshly fetched random bytes. Bytes used to be
   fetched 4 KB at a time, so processes started from one Node startup snapshot
   could hand out identical secrets. Restoring a whole process from memory can
-  still repeat the runtime's own random state; see the README. `secret()` is slower as a result, at roughly half
-  a million a second.
+  still repeat the runtime's own random state; see the README. `secret()` is
+  slower as a result, at roughly half a million a second.
 - Java and C++: control characters no longer reach error messages.
 
 ### Fixed
@@ -59,7 +59,10 @@ Versioning rules for Entity:
 
 ### Changed
 
-- Python: `generate` takes about 25% less time, `encode` 30% and `secret` 40%.
+- Python: `generate` takes about 45% less time, `encode` and `secret` 55%, `parse`
+  30% (50% for a secret ID) and `is_valid` 75%.
+- Node: `isValid` is about twice as fast for a valid ID and 40 times for a
+  malformed one.
 - npm: the package is published as `@deliberatelygeneric/entityid`, because
   npm doesn't allow the unscoped name `entityid`.
 
