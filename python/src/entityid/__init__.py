@@ -18,7 +18,7 @@ import time
 import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, NoReturn, Optional, Union
+from typing import Callable, NoReturn, Optional, Tuple, Union
 
 __all__ = [
     "ALPHABET",
@@ -53,7 +53,12 @@ SECRET_LENGTH = 22
 MAX_PREFIX_LENGTH = 32
 
 _PREFIX_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+_BODY_RE = re.compile(rf"[0-9A-Za-z]{{{BODY_LENGTH}}}(?:[0-9A-Za-z]{{{SECRET_LENGTH}}})?")
 _INDEX = {c: i for i, c in enumerate(ALPHABET)}
+_PAIRS = [a + b for a in ALPHABET for b in ALPHABET]  # two digits at a time: 62 * 62 = 3844
+# Random bytes to characters: 248 = 62 * 4, so dropping bytes >= 248 avoids modulo bias.
+_BYTE_CHARS = bytes(ord(ALPHABET[b % 62]) for b in range(256))
+_REJECTED_BYTES = bytes(range(248, 256))
 
 
 class EntityError(ValueError):
@@ -105,36 +110,28 @@ def _check_prefix(prefix: str) -> None:
 
 
 def _encode62(value: int) -> str:
-    chars = ["0"] * BODY_LENGTH
-    i = BODY_LENGTH
-    while value:
-        value, rem = divmod(value, 62)
-        i -= 1
-        chars[i] = ALPHABET[rem]
-    return "".join(chars)
+    value, e = divmod(value, 3844)
+    value, d = divmod(value, 3844)
+    value, c = divmod(value, 3844)
+    value, b = divmod(value, 3844)
+    first, a = divmod(value, 3844)
+    return ALPHABET[first] + _PAIRS[a] + _PAIRS[b] + _PAIRS[c] + _PAIRS[d] + _PAIRS[e]
 
 
 def _decode62(body: str) -> int:
     value = 0
     for c in body:
-        digit = _INDEX.get(c)
-        if digit is None:
-            raise EntityError("invalid character in ID")
-        value = value * 62 + digit
+        value = value * 62 + _INDEX[c]
     if value > MAX_VALUE:
         raise EntityError("ID value overflows 63 bits")
     return value
 
 
 def _random62(length: int) -> str:
-    out = []
+    out = b""
     while len(out) < length:
-        for b in _secrets.token_bytes(length + 8):
-            if b < 248:  # 248 = 62 * 4: rejection sampling avoids modulo bias
-                out.append(ALPHABET[b % 62])
-                if len(out) == length:
-                    break
-    return "".join(out)
+        out += _secrets.token_bytes(length + 10).translate(_BYTE_CHARS, _REJECTED_BYTES)
+    return out[:length].decode("ascii")
 
 
 def encode(prefix: str, value: int) -> str:
@@ -145,7 +142,8 @@ def encode(prefix: str, value: int) -> str:
     return f"{prefix}_{_encode62(value)}"
 
 
-def _parse(id: str, epoch: int) -> Parsed:
+def _decode(id: str) -> Tuple[str, int, bool]:
+    """Split and check an ID, returning its prefix, value and whether it is a secret."""
     if not isinstance(id, str):
         raise EntityError("ID must be a string")
     prefix, sep, body = id.rpartition("_")
@@ -154,15 +152,13 @@ def _parse(id: str, epoch: int) -> Parsed:
     if not _valid_prefix(prefix):
         # Not echoed: with stray text after a secret ID, this holds the secret.
         raise EntityError("invalid prefix in ID")
-    if len(body) == BODY_LENGTH:
-        is_secret = False
-    elif len(body) == BODY_LENGTH + SECRET_LENGTH:
-        is_secret = True
-        if any(c not in _INDEX for c in body[BODY_LENGTH:]):
-            raise EntityError("invalid secret part in ID")
-    else:
-        raise EntityError("invalid ID length")
-    value = _decode62(body[:BODY_LENGTH])
+    if _BODY_RE.fullmatch(body) is None:
+        raise EntityError("invalid length or character in ID")
+    return prefix, _decode62(body[:BODY_LENGTH]), len(body) > BODY_LENGTH
+
+
+def _parse(id: str, epoch: int) -> Parsed:
+    prefix, value, is_secret = _decode(id)
     return Parsed(
         prefix=prefix,
         value=value,
@@ -188,6 +184,13 @@ def _first_id_at(when: Union[datetime, int], epoch: int) -> int:
     if not 0 <= ms - epoch <= MAX_TIMESTAMP:
         raise EntityError(f"time out of range for this epoch: {when!r}", "invalid_value")
     return (ms - epoch) << (NODE_BITS + SEQUENCE_BITS)
+
+
+def _is_valid(id: str, prefix: Optional[str]) -> bool:
+    try:
+        return _decode(id)[0] == prefix or prefix is None
+    except EntityError:
+        return False
 
 
 def _node_from_env() -> Optional[int]:
@@ -325,11 +328,8 @@ class Entity:
         return _parse(id, self.epoch)
 
     def is_valid(self, id: str, prefix: Optional[str] = None) -> bool:
-        try:
-            parsed = self.parse(id)
-        except EntityError:
-            return False
-        return prefix is None or parsed.prefix == prefix
+        """Like :func:`is_valid`."""
+        return _is_valid(id, prefix)
 
     def first_id_at(self, when: Union[datetime, int]) -> int:
         """Like :func:`first_id_at`, using this generator's epoch."""
@@ -377,12 +377,12 @@ def parse(id: str) -> Parsed:
 
 
 def is_valid(id: str, prefix: Optional[str] = None) -> bool:
-    """Return whether ``id`` is well-formed (and has ``prefix``, if given)."""
-    try:
-        parsed = parse(id)
-    except EntityError:
-        return False
-    return prefix is None or parsed.prefix == prefix
+    """Return whether ``id`` is well-formed (and has ``prefix``, if given).
+
+    Normal and secret IDs are both valid; check ``parse(id).secret`` where only
+    one kind is allowed.
+    """
+    return _is_valid(id, prefix)
 
 
 def first_id_at(when: Union[datetime, int]) -> int:
