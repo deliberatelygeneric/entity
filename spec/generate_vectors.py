@@ -90,6 +90,7 @@ invalid = [
     "user_0000000000=",
     "user_00000 00000",
     "user_AzL8n0Y58m8",
+    "user_AzL8n0Y58m8" + "0123456789ABCDEFGHIJKL",  # a secret can overflow too
     "user_zzzzzzzzzzz",
     "user_LygHa16AHYF",
     "user_" + base + "0123456789ABCDEFGHIJK",
@@ -97,6 +98,7 @@ invalid = [
     "user_" + base + "0123456789ABCDEFGHIJK-",
     "abcdefghijklmnopqrstuvwxyz0123456_00000000000",
     "user_0000000000\u00e9",
+    "user_0000000000\u0660",  # a digit, but not an ASCII one
     "\u00fcser_00000000000",
     "user_00000000000\n",
     # Text after a secret: everything before the last underscore, the secret
