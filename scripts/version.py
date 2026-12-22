@@ -27,6 +27,8 @@ LOCATIONS = [
     ("rust/Cargo.toml", r'^version = "([^"]+)"'),
     ("cpp/CMakeLists.txt", r"^\s+VERSION (\S+)"),
     ("java/pom.xml", r"^  <version>([^<]+)</version>"),
+    ("csharp/src/EntityId/EntityId.csproj", r"^\s+<Version>([^<]+)</Version>"),
+    ("ruby/lib/entityid/version.rb", r'^  VERSION = "([^"]+)"'),
     ("cpp/include/entity/entity.hpp", r'^#define ENTITY_VERSION_STRING "([^"]+)"'),
 ]
 CPP_HEADER = "cpp/include/entity/entity.hpp"

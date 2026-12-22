@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/EntityId/EntityId.csproj" />
+  <Project Path="tests/EntityId.Tests/EntityId.Tests.csproj" />
+  <Project Path="bench/EntityId.Bench/EntityId.Bench.csproj" />
+</Solution>
