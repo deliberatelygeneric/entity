@@ -47,10 +47,19 @@ const unchecked: Id<"user"> = plain;
 generate<"user">("order");
 
 declare const input: unknown;
-if (isValid(input, "user")) {
+if (isValid<"user">(input, "user")) {
   const checked: Id<"user"> = input;
   void checked;
 }
+// Without the type argument, isValid is a plain check, as in 1.1.0.
+const users = [plain].filter((i) => isValid(i, "user"));
+users.push("anything");
+if (isValid(plain, "user")) new Set([plain]).has("anything");
+if (g.isValid(plain, "user")) new Set([plain]).has("anything");
+// Test doubles need a cast.
+const fake = ((prefix: string) => prefix + "_x") as typeof generate;
+void [users, fake];
+
 const text: string = "user_00000000000";
 if (!g.isValid(text, "user")) text.length; // still a string when the check fails
 void [reassigned, list, mocked, stored, plain, wrongType, wrongPrefix, annotated, mismatched, dynamic, unchecked];

@@ -64,7 +64,7 @@ export class EntityError extends Error {
  *
  * ```ts
  * const id: Id<"user"> = generate("user");
- * if (isValid(input, "user")) input;   // Id<"user">
+ * if (isValid<"user">(input, "user")) input;   // Id<"user">
  * ```
  */
 export type Id<P extends string> = string & { readonly "~entityPrefix": P };
@@ -128,7 +128,7 @@ let lastPrefix = "";
 function checkPrefix(prefix: unknown): asserts prefix is string {
   if (prefix === lastPrefix && prefix !== "") return;
   if (!isValidPrefix(prefix)) {
-    const got = typeof prefix === "string" ? JSON.stringify(prefix) : `a ${typeof prefix}, not a string`;
+    const got = typeof prefix === "string" ? quote(prefix) : `a ${typeof prefix}, not a string`;
     throw new EntityError(`invalid prefix: ${got}`, "invalid_prefix");
   }
   lastPrefix = prefix;
@@ -211,6 +211,14 @@ function chunk4(s: string, i: number): number {
   return ((digit(s, i) * 62 + digit(s, i + 1)) * 62 + digit(s, i + 2)) * 62 + digit(s, i + 3);
 }
 
+/** Quotes a value for an error message, with every control character escaped. */
+function quote(value: string): string {
+  return JSON.stringify(value).replace(
+    /[\u007f-\u009f\u2028\u2029]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+
 type RandomSource = { getRandomValues<T extends ArrayBufferView>(array: T): T };
 let rng: RandomSource | undefined;
 
@@ -222,7 +230,7 @@ function randomSource(): RandomSource {
 }
 
 // Refilled for every secret. Keeping spare bytes for later would be faster, but
-// processes restored from one snapshot would then all hand out the same secret.
+// processes started from one Node startup snapshot would then share them.
 const scratch = new Uint8Array(SECRET_LENGTH + 10);
 
 function random62(length: number): string {
@@ -316,7 +324,7 @@ function nodeFromEnv(): number | undefined {
   const raw = proc && proc.env ? proc.env.ENTITY_NODE_ID : undefined;
   if (raw === undefined || raw === "") return undefined;
   if (!/^[0-9]{1,4}$/.test(raw) || Number(raw) > MAX_NODE) {
-    throw new EntityError(`ENTITY_NODE_ID must be an integer 0-${MAX_NODE}, got ${JSON.stringify(raw)}`, "invalid_node");
+    throw new EntityError(`ENTITY_NODE_ID must be an integer 0-${MAX_NODE}, got ${quote(raw)}`, "invalid_node");
   }
   return Number(raw);
 }
@@ -437,7 +445,7 @@ export class Entity {
   }
 
   /** Whether `id` is well-formed (and has `prefix`, if given). */
-  isValid<P extends string>(id: unknown, prefix: P): id is Id<P>;
+  isValid<P extends string = never>(id: unknown, prefix: Explicit<P>): id is Id<P>;
   isValid(id: unknown, prefix?: string): boolean;
   isValid(id: unknown, prefix?: string): boolean {
     return validWith(id, prefix, this.epoch);
@@ -504,7 +512,7 @@ export function parse(id: string): Parsed {
 }
 
 /** Whether `id` is well-formed (and has `prefix`, if given). */
-export function isValid<P extends string>(id: unknown, prefix: P): id is Id<P>;
+export function isValid<P extends string = never>(id: unknown, prefix: Explicit<P>): id is Id<P>;
 export function isValid(id: unknown, prefix?: string): boolean;
 export function isValid(id: unknown, prefix?: string): boolean {
   return validWith(id, prefix, DEFAULT_EPOCH);

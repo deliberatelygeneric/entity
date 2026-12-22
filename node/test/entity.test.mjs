@@ -495,6 +495,12 @@ test("secrets never use random bytes fetched earlier", () => {
   }
 });
 
+test("messages have no raw control characters", () => {
+  for (const c of ["\n", "\u007f", "\u0085", "\u009b", "\u2028"]) {
+    assert.throws(() => entityid.generate(`a${c}b`), (err) => isEntityError(err) && !err.message.includes(c));
+  }
+});
+
 test("errors carry a code", () => {
   const code = (fn) => {
     try {

@@ -47,7 +47,8 @@ Pass `sequenceStart: () => 0` in tests for fully predictable IDs.
 - The node ID comes from the `node` option, else `ENTITY_NODE_ID`, else a random value.
   Each worker thread loads its own module instance, so give workers distinct nodes.
 - Every error is an `EntityError` with a `code` such as `"invalid_id"`.
-- Optional prefix types: `const id: Id<"user"> = generate("user")` makes the compiler reject other IDs.
+- Optional prefix types: `const id: Id<"user"> = generate("user")` makes the compiler reject other IDs, and
+  `isValid<"user">(input, "user")` turns a checked string into an `Id<"user">`.
 - `JSON.stringify` can't write a `bigint`. Send IDs to browsers as text, with `encode`.
 
 `npm test` builds and runs the test suite (including the shared spec vectors); `npm run bench` prints throughput.
