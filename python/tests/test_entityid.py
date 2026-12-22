@@ -412,6 +412,15 @@ def test_error_is_value_error():
     assert issubclass(EntityError, ValueError)
 
 
+@pytest.mark.parametrize(
+    "options", [{"clock": 5}, {"sequence_start": 5}, {"sequence_start": lambda: 1.5}, {"sequence_start": lambda: None}]
+)
+def test_bad_clock_or_sequence_start(options):
+    with pytest.raises(EntityError) as err:
+        Entity(node=1, **options).next_id()
+    assert err.value.code == "invalid_value"
+
+
 # --------------------------------------------------------------------------- #
 # The fast paths against slow, obvious ones
 # --------------------------------------------------------------------------- #

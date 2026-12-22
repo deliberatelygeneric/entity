@@ -316,6 +316,10 @@ class Entity:
             raise EntityError(f"node must be an integer 0-{MAX_NODE}, got {_show(node)}", "invalid_node")
         if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
             raise EntityError(f"epoch must be a non-negative integer, got {_show(epoch)}", "invalid_epoch")
+        if clock is not None and not callable(clock):
+            raise EntityError(f"clock must be callable, got {_show(clock)}", "invalid_value")
+        if sequence_start is not None and not callable(sequence_start):
+            raise EntityError(f"sequence_start must be callable, got {_show(sequence_start)}", "invalid_value")
         self.node = node
         self.epoch = epoch
         self._clock = _system_clock if clock is None else _whole_milliseconds(clock)
@@ -345,8 +349,11 @@ class Entity:
             if now < 0:
                 raise EntityError("clock is before the epoch", "clock_before_epoch")
             if now > self._last:
+                start = self._start()
+                if not isinstance(start, int):
+                    raise EntityError(f"sequence_start returned {_show(start)}, not an integer", "invalid_value")
                 self._last = now
-                self._sequence = self._start() & MAX_SEQUENCE
+                self._sequence = start & MAX_SEQUENCE
             else:
                 self._sequence += 1
                 if self._sequence > MAX_SEQUENCE:
