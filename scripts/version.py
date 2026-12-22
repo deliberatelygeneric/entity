@@ -27,6 +27,7 @@ LOCATIONS = [
     ("rust/Cargo.toml", r'^version = "([^"]+)"'),
     ("cpp/CMakeLists.txt", r"^\s+VERSION (\S+)"),
     ("java/pom.xml", r"^  <version>([^<]+)</version>"),
+    ("cpp/include/entity/entity.hpp", r'^#define ENTITY_VERSION_STRING "([^"]+)"'),
 ]
 CPP_HEADER = "cpp/include/entity/entity.hpp"
 NODE_JSON = ["node/package.json", "node/package-lock.json"]
@@ -57,7 +58,7 @@ def current_versions() -> dict[str, str]:
     parts = [re.search(rf"#define ENTITY_VERSION_{p} (\d+)", header) for p in ("MAJOR", "MINOR", "PATCH")]
     if not all(parts):
         raise SystemExit(f"{CPP_HEADER}: version macros not found")
-    found[CPP_HEADER] = ".".join(m.group(1) for m in parts)
+    found[CPP_HEADER + " (numbers)"] = ".".join(m.group(1) for m in parts)
     pkg = json.loads(read(NODE_JSON[0]))
     lock = json.loads(read(NODE_JSON[1]))
     found[NODE_JSON[0]] = pkg["version"]
