@@ -118,6 +118,13 @@ def _encode62(value: int) -> str:
     return ALPHABET[first] + _PAIRS[a] + _PAIRS[b] + _PAIRS[c] + _PAIRS[d] + _PAIRS[e]
 
 
+def _show(value: object) -> str:
+    try:
+        return repr(value)
+    except ValueError:  # Python won't print integers above 4,300 digits
+        return "a huge integer"
+
+
 def _decode62(body: str) -> int:
     value = 0
     for c in body:
@@ -138,7 +145,7 @@ def encode(prefix: str, value: int) -> str:
     """Render a stored 63-bit integer as an Entity ID string."""
     _check_prefix(prefix)
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_VALUE:
-        raise EntityError(f"value out of range: {value!r}", "invalid_value")
+        raise EntityError(f"value out of range: {_show(value)}", "invalid_value")
     return f"{prefix}_{_encode62(value)}"
 
 
@@ -180,9 +187,9 @@ def _first_id_at(when: Union[datetime, int], epoch: int) -> int:
     elif isinstance(when, int) and not isinstance(when, bool):
         ms = when
     else:
-        raise EntityError(f"time must be a datetime or integer Unix milliseconds, got {when!r}", "invalid_value")
+        raise EntityError(f"time must be a datetime or integer Unix milliseconds, got {_show(when)}", "invalid_value")
     if not 0 <= ms - epoch <= MAX_TIMESTAMP:
-        raise EntityError(f"time out of range for this epoch: {when!r}", "invalid_value")
+        raise EntityError(f"time out of range for this epoch: {_show(when)}", "invalid_value")
     return (ms - epoch) << (NODE_BITS + SEQUENCE_BITS)
 
 
@@ -224,7 +231,7 @@ def _whole_milliseconds(clock: Callable[[], float]) -> Callable[[], int]:
         try:
             return math.floor(now)
         except (TypeError, ValueError, OverflowError):
-            raise EntityError(f"clock returned {now!r}, not a time in milliseconds", "invalid_value") from None
+            raise EntityError(f"clock returned {_show(now)}, not a time in milliseconds", "invalid_value") from None
 
     return read
 
@@ -270,9 +277,9 @@ class Entity:
         if node is None:
             node = _secrets.randbelow(MAX_NODE + 1)
         if isinstance(node, bool) or not isinstance(node, int) or not 0 <= node <= MAX_NODE:
-            raise EntityError(f"node must be an integer 0-{MAX_NODE}, got {node!r}", "invalid_node")
+            raise EntityError(f"node must be an integer 0-{MAX_NODE}, got {_show(node)}", "invalid_node")
         if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
-            raise EntityError(f"epoch must be a non-negative integer, got {epoch!r}", "invalid_epoch")
+            raise EntityError(f"epoch must be a non-negative integer, got {_show(epoch)}", "invalid_epoch")
         self.node = node
         self.epoch = epoch
         self._clock = _system_clock if clock is None else _whole_milliseconds(clock)

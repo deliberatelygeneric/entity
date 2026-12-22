@@ -393,5 +393,17 @@ def test_error_codes(code, call):
     assert pickle.loads(pickle.dumps(err.value)).code == code
 
 
+def test_huge_integers_raise_entity_error():
+    huge = 10**5000
+    for call in (
+        lambda: entityid.encode("a", huge),
+        lambda: entityid.first_id_at(huge),
+        lambda: Entity(node=huge),
+        lambda: Entity(node=1, clock=lambda: huge).next_id(),
+    ):
+        with pytest.raises(EntityError):
+            call()
+
+
 def test_error_is_value_error():
     assert issubclass(EntityError, ValueError)
