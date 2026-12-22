@@ -3,8 +3,10 @@
 The C# implementation of Entity: pragmatic, friendly and efficient unique IDs such as `user_0JEZkG9znAe`.
 See the [main README](https://github.com/deliberatelygeneric/entity#readme) for the format and the other languages.
 
+Not on NuGet yet. Until it is, reference the project from a checkout:
+
 ```sh
-dotnet add package EntityId
+dotnet add reference path/to/entity/csharp/src/EntityId
 ```
 
 ```csharp

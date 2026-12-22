@@ -6,14 +6,14 @@ body:
     id: language
     attributes:
       label: Language
-      placeholder: "C#, Swift, Ruby, Elixir, ..."
+      placeholder: "Swift, PHP, Elixir, ..."
     validations:
       required: true
   - type: input
     id: package
     attributes:
       label: Proposed package name and registry
-      placeholder: "entityid on NuGet"
+      placeholder: "entityid on Packagist"
   - type: textarea
     id: notes
     attributes:

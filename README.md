@@ -12,7 +12,7 @@
 
 `user_0JEZkG9znAe`
 
-Python · TypeScript / Node · Go · Rust · C++ · Java
+Python · TypeScript / Node · Go · Rust · C++ · Java · C# · Ruby
 
 </div>
 
@@ -36,7 +36,7 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 - 🔢 **Fits in a `BIGINT`.** Store 8 bytes in your database and show the text in
   your API.
 - 🔐 **Secret IDs for keys and tokens**, which can't be guessed.
-- 🌍 **The same in six languages.** An ID made in Go parses in Python and
+- 🌍 **The same in eight languages.** An ID made in Go parses in Python and
   renders the same in TypeScript.
 
 ## Contents
@@ -55,11 +55,13 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Language   | Install                                                       |
 |------------|---------------------------------------------------------------|
 | Python     | `pip install entityid`                                        |
-| Node / TS  | `npm install @deliberatelygeneric/entityid`                                        |
+| Node / TS  | `npm install @deliberatelygeneric/entityid`                   |
 | Go         | `go get github.com/deliberatelygeneric/entity/go`             |
 | Rust       | `cargo add entityid`                                          |
 | C++17      | header-only: [CMake `FetchContent`](cpp/) or copy [`entity.hpp`](cpp/include/entity/entity.hpp) |
 | Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
+| C# (.NET 10+) | [`csharp/`](csharp/), not on NuGet yet |
+| Ruby 3.3+  | [`ruby/`](ruby/), not on RubyGems yet |
 
 ## Normal IDs and secret IDs
 
@@ -107,47 +109,60 @@ and you can use that first part to look it up in your database. See
 even if you create millions per second or the system clock jumps backwards.
 It carries on from where it was instead of repeating itself.
 
-**Across several processes, it depends on the node number.** Each running copy
+**Across several generators, it depends on the node number.** Each running copy
 of your app has a node number from 0 to 1023, and that number is written into
-every ID it makes.
+every ID it makes. Two generators with different node numbers never make the
+same ID.
 
-- **Different node numbers:** the processes can *never* make the same ID.
-- **The same node number:** a duplicate is possible, but unlikely. Both
-  processes would have to make an ID in the same millisecond, *and* their
-  counters would have to start at the same random point. Each millisecond the
-  counter starts somewhere random between 0 and 4,095, so even then the odds
-  are about **1 in 4,096**.
+If two generators share a node number, a duplicate is possible. It needs both to
+make IDs in the same millisecond, with counters that overlap. The counter starts
+at a random point between 0 and 4,095 in each new millisecond, so how likely that
+is depends on how busy they are:
 
-If you don't set a node number, each process picks one at random. That's fine
-for one server or a few. With many processes, the chance that some two of them
-pick the same number grows:
+| IDs each makes in the same millisecond | Chance of a duplicate in that millisecond |
+|-----------------------------------------|-------------------------------------------|
+| 1                                       | about 1 in 4,096                          |
+| 10                                      | about 0.5%                                |
+| 100                                     | about 5%                                  |
 
-| Processes running at once | Chance two share a node number |
-|---------------------------|--------------------------------|
-| 2                         | 0.1%                           |
-| 10                        | 4.3%                           |
-| 40                        | 54%                            |
+If you don't set a node number, each generator picks one at random. That's fine
+for one server or a few that aren't very busy. With more, the chance that some
+two of them pick the same number grows:
 
-Sharing a node number doesn't mean you *will* get a duplicate. It means the
-1-in-4,096 chance applies whenever those two processes create IDs in the same
-millisecond. For a busy system, "rare" isn't "never".
+| Generators running at once | Chance two share a node number |
+|----------------------------|--------------------------------|
+| 2                          | 0.1%                           |
+| 10                         | 4.3%                           |
+| 40                         | 54%                            |
 
-**To make duplicates impossible, set one environment variable.** Give each
-process its own number from 0 to 1023:
+**To rule this out, give each process its own number** from 0 to 1023:
 
 ```sh
 ENTITY_NODE_ID=7 python app.py
 ```
 
 See [setting node numbers](#set-node-numbers-in-docker-and-kubernetes) for
-Docker and Kubernetes examples. As with any ID, a `PRIMARY KEY` or `UNIQUE`
-constraint in your database is a good last line of defence.
+Docker and Kubernetes examples. With distinct numbers, three cases can still
+produce a duplicate:
+
+- **Several generators in one process.** Each one you create reads the same
+  `ENTITY_NODE_ID`. Create one and share it, or give each its own `node`.
+- **Forked workers.** They share the number set for their parent. See the note
+  below.
+- **A restart while the clock is behind.** After an extreme burst (more than
+  4,096 IDs in a millisecond) a generator's timestamps run slightly ahead of the
+  clock, and a system clock can be set back. A process that restarts with the
+  same number in that window doesn't know which IDs were already used.
+
+So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
 
 > **Using a pre-forking server** (gunicorn with `--preload`, uWSGI, Celery
-> prefork)? Python re-picks the random node and counter start in each worker
-> after a fork, so workers don't inherit identical generators. A node set with
-> `ENTITY_NODE_ID` is shared by every worker, so for pre-forked workers either
-> leave it unset or create a generator in each worker with its own `node`.
+> prefork, Puma, Unicorn)? Python and Ruby re-pick the random node and counter
+> start in each worker after a fork. A node set with `ENTITY_NODE_ID` is shared by
+> every worker, so either leave it unset or create a generator in each worker with
+> its own `node`. The other languages don't detect a fork: there, create the
+> generator after forking. The same goes for processes restored from a memory
+> snapshot, in every language.
 
 ## Can someone guess an ID?
 
@@ -208,9 +223,11 @@ Check the ID's type *before* touching the database. A malformed ID, or an
 def get_user(user_id: str):
     if not entityid.is_valid(user_id, "user"):
         raise NotFound("No such user")        # wrong type or malformed
+    parsed = entityid.parse(user_id)
+    if parsed.secret:
+        raise NotFound("No such user")        # a normal ID with extra characters
 
-    row = db.fetch_one("SELECT * FROM users WHERE id = %s",
-                       (entityid.parse(user_id).value,))
+    row = db.fetch_one("SELECT * FROM users WHERE id = %s", (parsed.value,))
     if row is None:
         raise NotFound("No such user")
     return row
@@ -220,17 +237,22 @@ def get_user(user_id: str):
 <summary>TypeScript</summary>
 
 ```ts
-import { isValid, parse } from "@deliberatelygeneric/entityid";
+import { encode, isValid, parse } from "@deliberatelygeneric/entityid";
 
 app.get("/users/:id", async (req, res) => {
   if (!isValid(req.params.id, "user")) return res.status(404).send("No such user");
+  const { value, secret } = parse(req.params.id); // value is a bigint
+  if (secret) return res.status(404).send("No such user");
 
-  const user = await db.users.findById(parse(req.params.id).value); // bigint
+  const user = await db.users.findById(value);
   if (!user) return res.status(404).send("No such user");
-  res.json(user);
+  res.json({ ...user, id: encode("user", user.id) }); // JSON can't hold a bigint
 });
 ```
 </details>
+
+`is_valid` accepts normal and secret IDs. Checking `secret` as well means each user
+has exactly one accepted ID, which matters if you cache or rate-limit by the text.
 
 ### Issue and check API keys
 
@@ -315,18 +337,15 @@ cursor = page[-1].id
 more = db.fetch_all("SELECT * FROM users WHERE id < %s ORDER BY id DESC LIMIT 20", (cursor,))
 ```
 
-To find everything created after a point in time, turn the time into the
-smallest ID it could have:
+To find everything created in a period, turn each end into the smallest ID it
+could have:
 
 ```python
 from datetime import datetime, timezone
 
-def first_id_at(when: datetime) -> int:
-    ms = int(when.timestamp() * 1000)
-    return (ms - entityid.DEFAULT_EPOCH) << 22
-
-since = first_id_at(datetime(2026, 1, 1, tzinfo=timezone.utc))   # 132271570944000000
-db.fetch_all("SELECT * FROM users WHERE id >= %s", (since,))     # users created in 2026
+start = entityid.first_id_at(datetime(2026, 1, 1, tzinfo=timezone.utc))  # 132271570944000000
+end = entityid.first_id_at(datetime(2027, 1, 1, tzinfo=timezone.utc))
+db.fetch_all("SELECT * FROM users WHERE id >= %s AND id < %s", (start, end))  # created in 2026
 ```
 
 ### Set node numbers in Docker and Kubernetes
@@ -359,13 +378,15 @@ env:
         fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
 ```
 
-Running a plain Deployment, or more than 1,024 copies? Hand out numbers from a
-shared counter, such as a Redis `INCR` modulo 1024 or a database lease, and
-pass the result as the `node` option when you create the generator.
+Running a plain Deployment? Have each copy claim a free number for as long as it
+runs, for example a database row or Redis key that expires unless it's renewed,
+and pass it as the `node` option. A counter that wraps around isn't enough: after
+enough restarts it hands out a number that's still in use. More than 1,024
+generators at once can't all have different numbers.
 
-An invalid `ENTITY_NODE_ID` (for example `abc` or `2000`) is an error at
-startup. It's never silently ignored, so a typo can't quietly bring back the
-risk of duplicates.
+An invalid `ENTITY_NODE_ID` (for example `abc` or `2000`) is an error, never
+silently ignored. The default generator reads it when it makes its first ID, so
+make one at startup if you want a typo to stop the app there.
 
 ### Predictable IDs in tests
 
@@ -407,15 +428,30 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 
 ## Every function, in every language
 
-| What you want                       | Python                    | TypeScript             | Go                     | Rust                        |
-|-------------------------------------|---------------------------|------------------------|------------------------|-----------------------------|
-| New normal ID                       | `generate("user")`        | `generate("user")`     | `Generate("user")`     | `generate("user")?`         |
-| New secret ID                       | `secret("api_key")`       | `secret("api_key")`    | `Secret("api_key")`    | `secret("api_key")?`        |
-| New ID as a number                  | `next_id()`               | `nextId()` (bigint)    | `NextID()` (int64)     | `next_id()?` (i64)          |
-| Number → text                       | `encode("user", n)`       | `encode("user", n)`    | `Encode("user", n)`    | `encode("user", n)?`        |
-| Text → parts                        | `parse(id)`               | `parse(id)`            | `Parse(id)`            | `parse(id)?`                |
-| Check an ID (and its type)          | `is_valid(id, "user")`    | `isValid(id, "user")`  | `IsValid(id, "user")`  | `is_valid(id, Some("user"))`|
-| Your own generator                  | `Entity(node=7)`          | `new Entity({node: 7})`| `New(WithNode(7))`     | `Entity::builder().node(7).build()?` |
+| What you want              | Python                 | TypeScript              | Go                       | Rust                                 |
+|----------------------------|------------------------|-------------------------|--------------------------|--------------------------------------|
+| New normal ID              | `generate("user")`     | `generate("user")`      | `Generate("user")`       | `generate("user")?`                  |
+| New secret ID              | `secret("api_key")`    | `secret("api_key")`     | `Secret("api_key")`      | `secret("api_key")?`                 |
+| New ID as a number         | `next_id()`            | `nextId()` (bigint)     | `NextID()` (int64)       | `next_id()?` (i64)                   |
+| Number → text              | `encode("user", n)`    | `encode("user", n)`     | `Encode("user", n)`      | `encode("user", n)?`                 |
+| Text → parts               | `parse(id)`            | `parse(id)`             | `Parse(id)`              | `parse(id)?`                         |
+| Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`   | `IsValid(id, "user")`    | `is_valid(id, Some("user"))`         |
+| First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`       | `FirstIDAt(when)`        | `first_id_at(unix_ms)?`              |
+| Your own generator         | `Entity(node=7)`       | `new Entity({node: 7})` | `New(WithNode(7))`       | `Entity::builder().node(7).build()?` |
+
+| What you want              | C++                    | Java                            | C#                                    | Ruby                       |
+|----------------------------|------------------------|---------------------------------|---------------------------------------|----------------------------|
+| New normal ID              | `generate("user")`     | `generate("user")`              | `Generate("user")`                    | `generate("user")`         |
+| New secret ID              | `secret("api_key")`    | `secret("api_key")`             | `Secret("api_key")`                   | `secret("api_key")`        |
+| New ID as a number         | `next_id()` (int64_t)  | `nextId()` (long)               | `NextId()` (long)                     | `next_id`                  |
+| Number → text              | `encode("user", n)`    | `encode("user", n)`             | `Encode("user", n)`                   | `encode("user", n)`        |
+| Text → parts               | `parse(id)`            | `parse(id)`                     | `Parse(id)`, `TryParse(id, out p)`    | `parse(id)`                |
+| Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`           | `IsValid(id, "user")`                 | `valid?(id, "user")`       |
+| First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`               | `FirstIdAt(when)`                     | `first_id_at(when)`        |
+| Your own generator         | `Generator(opts)`      | `Entity.builder().node(7).build()` | `new EntityGenerator(new() { Node = 7 })` | `Generator.new(node: 7)` |
+
+These live in `entityid` (Python, Rust), `@deliberatelygeneric/entityid`, `entity`
+(Go, C++), `Entities` (Java) and `EntityId` (C#, Ruby).
 
 `parse()` returns the **prefix**, the **value** (the number), the **timestamp**
 (Unix milliseconds), the **node**, the **sequence** and whether it's a
@@ -443,7 +479,7 @@ entityid.is_valid("user_0JEZkG9znAe", "order")  # False: wrong type
 try:
     entityid.parse("not an id")
 except entityid.EntityError as e:               # subclass of ValueError
-    ...
+    e.code                                      # 'invalid_id'
 
 ids = entityid.Entity(node=7)                   # your own generator
 ```
@@ -467,6 +503,19 @@ const p = parse("user_0JEZkG9znAe");
 isValid("user_0JEZkG9znAe", "user"); // true
 
 const ids = new Entity({ node: 7 });
+```
+
+Want the compiler to catch an order ID passed as a user ID? Opt in with `Id`:
+
+```ts
+import { generate, isValid, type Id } from "@deliberatelygeneric/entityid";
+
+function deleteUser(id: Id<"user">) { /* ... */ }
+
+const id: Id<"user"> = generate("user");
+deleteUser(id);                                  // fine
+deleteUser(generate("order"));                   // compile error
+if (isValid(input, "user")) deleteUser(input);   // checked, so also fine
 ```
 
 ESM and CommonJS, with types. Node 20+ and modern browsers. Values are
@@ -552,7 +601,9 @@ target_link_libraries(app PRIVATE entity::entity)
 <summary><b>Java</b></summary>
 
 ```java
-import io.github.deliberatelygeneric.entity.*;
+import io.github.deliberatelygeneric.entity.Entities;
+import io.github.deliberatelygeneric.entity.Entity;
+import io.github.deliberatelygeneric.entity.Parsed;
 
 String id  = Entities.generate("user");     // "user_0JEZkG9znAe"
 String key = Entities.secret("api_key");
@@ -572,6 +623,44 @@ ids.generate("order");
   <artifactId>entityid</artifactId>
   <version>1.1.0</version>
 </dependency>
+```
+</details>
+
+<details>
+<summary><b>C#</b></summary>
+
+```csharp
+using DeliberatelyGeneric;
+
+string id  = EntityId.Generate("user");     // "user_0JEZkG9znAe"
+string key = EntityId.Secret("api_key");
+long   pk  = EntityId.NextId();
+string s   = EntityId.Encode("user", pk);
+
+ParsedId p = EntityId.Parse(id);            // p.Prefix, p.Value, p.Node, p.IsSecret, p.CreatedAt
+EntityId.IsValid(id, "user");               // true
+
+var ids = new EntityGenerator(new() { Node = 7 });
+ids.Generate("order");
+```
+</details>
+
+<details>
+<summary><b>Ruby</b></summary>
+
+```ruby
+require "entityid"
+
+EntityId.generate("user")                   # => "user_0JEZkG9znAe"
+EntityId.secret("api_key")
+pk = EntityId.next_id
+EntityId.encode("user", pk)
+
+p = EntityId.parse("user_0JEZkG9znAe")      # p.prefix, p.value, p.node, p.secret?, p.time
+EntityId.valid?("user_0JEZkG9znAe", "user") # => true
+
+ids = EntityId::Generator.new(node: 7)
+ids.generate("order")
 ```
 </details>
 

@@ -17,8 +17,47 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+### Added
+
+- **C#** (.NET 10+) and **Ruby** (3.3+) implementations. They live in `csharp/`
+  and `ruby/` and aren't on NuGet or RubyGems yet.
+- `first_id_at` (`firstIdAt`, `FirstIDAt`, `FirstIdAt`) in every language: the
+  smallest ID a time can have, for querying by creation time on the primary key.
+- TypeScript: opt-in `Id<"user">` types, so the compiler catches an order ID
+  passed as a user ID.
+- Python and Node: `EntityError` has a `code`.
+- C++: `Parsed` can be compared with `==` and `!=`.
+- Java: the jar contains the license.
+
+### Security
+
+- A malformed ID could appear in the error message, and so in logs, when the
+  part before its last underscore wasn't a valid prefix (Python, Node, Go, Rust).
+- Node: secret IDs always use freshly fetched random bytes. Bytes used to be
+  fetched 4 KB at a time, so processes restored from one memory snapshot could
+  hand out identical secrets. `secret()` is slower as a result, at roughly half
+  a million a second.
+- Java and C++: control characters no longer reach error messages.
+
+### Fixed
+
+- Node: loading the package with both `import` and `require` in one process
+  created two default generators, which repeated IDs when `ENTITY_NODE_ID` was set.
+- Node: a bigint or symbol as a prefix throws `EntityError`, not `TypeError`.
+- Java: a bad `ENTITY_NODE_ID` throws `EntityException` instead of breaking the
+  `Entities` class.
+- Go: a bad `ENTITY_NODE_ID` is no longer remembered for the life of the process.
+- Go and Java: an extreme custom clock can't produce an ID after an exhausted error.
+- Go, Rust and Node: epochs too large to add a timestamp to are rejected.
+- C++: the header compiles after `<windows.h>`.
+- Python: a fork while the default generator was being created could hang the
+  child. Copying or pickling a generator, which would repeat its IDs, is an error.
+  Custom clocks may return fractions.
+- `ENTITY_VERSION_STRING` in C++ is kept in step with the package version.
+
 ### Changed
 
+- Python: `generate` takes about 25% less time, `encode` 30% and `secret` 40%.
 - npm: the package is published as `@deliberatelygeneric/entityid`, because
   npm doesn't allow the unscoped name `entityid`.
 

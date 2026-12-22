@@ -17,6 +17,8 @@ let key = entityid::secret("api_key")?;          // "api_key_0JEZkG9znAe" + 22 r
 let pk: i64 = entityid::next_id()?;              // raw value for a BIGINT column
 let rendered = entityid::encode("order", pk)?;   // "order_..."
 
+let from = entityid::first_id_at(1767225600000)?; // Unix ms, for WHERE id >= from
+
 let p = entityid::parse(&id)?;                   // prefix, value, timestamp, node, sequence, secret
 assert!(entityid::is_valid(&id, Some("user")));
 
@@ -37,7 +39,7 @@ assert_eq!(test_ids.generate("acct")?, "acct_0000000HcCA");
 * `Entity` is `Send + Sync` and lock-free; generation never blocks.
 * The node comes from `.node(..)`, then `ENTITY_NODE_ID`, then a random value.
 * Each new millisecond starts its sequence at a random value (0-4095), so two
-  generators that share a node rarely collide (about 1 in 4,096) and IDs do not
+  generators that share a node rarely collide (about 1 in 4,096 for one ID each in the same millisecond) and IDs do not
   reveal how many were made per millisecond. `.sequence_start(..)` replaces the
   source in tests (only the low 12 bits are used).
 * Only dependency: [`getrandom`](https://crates.io/crates/getrandom). No `unsafe`.

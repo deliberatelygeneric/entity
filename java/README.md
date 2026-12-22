@@ -19,7 +19,9 @@ Runs on Java 11+, with no runtime dependencies.
 ## Usage
 
 ```java
-import io.github.deliberatelygeneric.entity.*;
+import io.github.deliberatelygeneric.entity.Entities;
+import io.github.deliberatelygeneric.entity.Entity;   // a wildcard would clash with JPA's @Entity
+import io.github.deliberatelygeneric.entity.Parsed;
 
 // Static helpers backed by a lazily created default generator
 String id  = Entities.generate("user");      // "user_0JEZkG9znAe"
@@ -29,6 +31,7 @@ String s   = Entities.encode("user", pk);    // render a stored integer
 Parsed p   = Entities.parse(id);             // prefix, value, timestamp, node, sequence, isSecret
 p.instant();                                 // java.time.Instant
 Entities.isValid(id, "user");                // true
+long from  = Entities.firstIdAt(Instant.parse("2026-01-01T00:00:00Z")); // for WHERE id >= from
 
 // Your own generator (thread-safe; share one per process)
 Entity ids = Entity.builder()
@@ -41,7 +44,8 @@ ids.generate("order");
 ```
 
 Each new millisecond the 12-bit sequence starts at a random value instead of 0, so two generators
-that accidentally share a node collide only about 1 time in 4,096 rather than always. The default
+that accidentally share a node and each make one ID in the same millisecond collide about 1 time in
+4,096 rather than always (more often when busy). The default
 source is a SplitMix64 stream seeded once per generator from `SecureRandom`, so it costs a few
 nanoseconds. Pass `sequenceStart(...)` only to make tests reproducible (`null` restores the default;
 only the low 12 bits are used).

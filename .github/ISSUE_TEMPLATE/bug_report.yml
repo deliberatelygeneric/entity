@@ -10,7 +10,7 @@ body:
     id: language
     attributes:
       label: Language
-      options: [Python, Node / TypeScript, Go, Rust, C++, Java, Spec / vectors, Several]
+      options: [Python, Node / TypeScript, Go, Rust, C++, Java, C#, Ruby, Spec / vectors, Several]
     validations:
       required: true
   - type: input

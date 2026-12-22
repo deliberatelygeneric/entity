@@ -3,8 +3,10 @@
 The Ruby implementation of Entity: pragmatic, friendly and efficient unique IDs such as `user_0JEZkG9znAe`.
 See the [main README](https://github.com/deliberatelygeneric/entity#readme) for the format and the other languages.
 
-```sh
-bundle add entityid
+Not on RubyGems yet. Until it is, use the repository in your `Gemfile`:
+
+```ruby
+gem "entityid", git: "https://github.com/deliberatelygeneric/entity", glob: "ruby/*.gemspec"
 ```
 
 ```ruby

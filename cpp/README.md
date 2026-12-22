@@ -13,6 +13,9 @@ entity::Parsed p = entity::parse(id);           // prefix, value, timestamp, nod
 auto when = p.time_point();                     // std::chrono::system_clock::time_point
 bool ok   = entity::is_valid(id, "user");       // noexcept
 std::string again = entity::encode("user", pk); // render a stored integer
+
+// Rows created since a point in time: WHERE id >= from. Takes Unix ms or a system_clock time_point.
+std::int64_t from = entity::first_id_at(1767225600000);
 ```
 
 ### Custom generators
@@ -28,7 +31,7 @@ entity::Generator gen(opts);
 
 Each new millisecond starts its sequence at a random value from 0-4095 (a fast SplitMix64 PRNG,
 seeded once per generator from the OS). Two generators that share a node then collide only if
-they draw the same start in the same millisecond, about 1 in 4,096. When a millisecond's 4,096
+their sequences overlap in the same millisecond: about 1 in 4,096 for one ID each, more when busy. When a millisecond's 4,096
 IDs run out, the next millisecond is borrowed and starts at 0. Set `sequence_start` only to make
 tests reproducible.
 
@@ -36,9 +39,8 @@ Errors are thrown as `entity::Error` (derived from `std::invalid_argument`). Cal
 `entity::Error::Code`: `InvalidPrefix`, `InvalidId`, `InvalidNode`, `InvalidEpoch`,
 `ClockBeforeEpoch` or `Exhausted`.
 
-Secrets come from `std::random_device`, one per thread. With libstdc++ on Linux it reads the kernel
-CSPRNG through `/dev/urandom`, which is the same source as `getrandom(2)`. libc++ uses
-`/dev/urandom` or `arc4random`, and MSVC uses `rand_s`.
+Secrets come from `getentropy(3)` where it exists (Linux, macOS, the BSDs), else from
+`std::random_device`, one per thread. With MSVC that is `rand_s`.
 
 ## Install
 
@@ -48,7 +50,7 @@ CSPRNG through `/dev/urandom`, which is the same source as `getrandom(2)`. libc+
 include(FetchContent)
 FetchContent_Declare(entity
   GIT_REPOSITORY https://github.com/deliberatelygeneric/entity.git
-  GIT_TAG        main            # pin a release tag or commit
+  GIT_TAG        v1.1.0
   SOURCE_SUBDIR  cpp)
 FetchContent_MakeAvailable(entity)
 
