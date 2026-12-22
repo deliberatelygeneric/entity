@@ -335,7 +335,8 @@ fn build_id(prefix: &str, value: i64, secret: Option<&[u8; SECRET_LENGTH]>) -> S
     s
 }
 
-fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
+/// Checks an ID and returns its prefix, value and whether it is a secret.
+fn decode(id: &str) -> Result<(&str, i64, bool), Error> {
     let bytes = id.as_bytes();
     let sep = bytes
         .iter()
@@ -361,7 +362,11 @@ fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
         }
         _ => return Err(Error::InvalidId("body must be 11 or 33 characters")),
     };
-    let value = decode62(&body[..BODY_LENGTH])?;
+    Ok((prefix, decode62(&body[..BODY_LENGTH])?, secret))
+}
+
+fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
+    let (prefix, value, secret) = decode(id)?;
     Ok(Parsed {
         prefix: prefix.to_owned(),
         value,
@@ -788,7 +793,7 @@ impl Entity {
 
     /// Whether `id` is well-formed and, if given, has exactly `prefix`.
     pub fn is_valid(&self, id: &str, prefix: Option<&str>) -> bool {
-        valid_with_epoch(id, prefix, self.epoch)
+        is_well_formed(id, prefix)
     }
 
     /// Like the free function [`first_id_at`], using this generator's epoch.
@@ -801,9 +806,9 @@ impl Entity {
     }
 }
 
-fn valid_with_epoch(id: &str, prefix: Option<&str>, epoch: i64) -> bool {
-    match parse_with_epoch(id, epoch) {
-        Ok(p) => prefix.map_or(true, |want| p.prefix == want),
+fn is_well_formed(id: &str, prefix: Option<&str>) -> bool {
+    match decode(id) {
+        Ok((found, _, _)) => prefix.map_or(true, |want| found == want),
         Err(_) => false,
     }
 }
@@ -884,7 +889,7 @@ pub fn parse(id: &str) -> Result<Parsed, Error> {
 /// assert!(!entityid::is_valid("user_nope", None));
 /// ```
 pub fn is_valid(id: &str, prefix: Option<&str>) -> bool {
-    valid_with_epoch(id, prefix, DEFAULT_EPOCH)
+    is_well_formed(id, prefix)
 }
 
 #[cfg(test)]
@@ -934,3 +939,8 @@ mod tests {
         assert_eq!(g.next_id(), Err(Error::ClockBeforeEpoch));
     }
 }
+
+// Runs the README's examples as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

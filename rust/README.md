@@ -32,7 +32,7 @@ let test_ids = entityid::Entity::builder()
     .clock(|| entityid::DEFAULT_EPOCH + 1)
     .sequence_start(|| 0)
     .build()?;
-assert_eq!(test_ids.generate("acct")?, "acct_0000000HcCA");
+assert_eq!(test_ids.generate("acct")?, "acct_0000000HcC8");
 # Ok::<(), entityid::Error>(())
 ```
 
