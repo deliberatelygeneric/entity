@@ -43,6 +43,21 @@ export class EntityError extends Error {
   }
 }
 
+/**
+ * A string known at compile time to be an ID with prefix `P`. There is no
+ * runtime difference from a string. Opt in by naming the type, or by checking a
+ * value with {@link isValid}:
+ *
+ * ```ts
+ * const id: Id<"user"> = generate("user");
+ * if (isValid(input, "user")) input;   // Id<"user">
+ * ```
+ */
+export type Id<P extends string> = string & { readonly "~entityPrefix": P };
+
+/** `P`, but never inferred from the argument: only an annotation or `<"user">` sets it. */
+type Explicit<P extends string> = [P][P extends unknown ? 0 : never];
+
 /** The decoded parts of an Entity ID. */
 export interface Parsed {
   prefix: string;
@@ -208,6 +223,8 @@ function random62(length: number): string {
 }
 
 /** Render a stored 63-bit integer as an Entity ID string. */
+export function encode<P extends string = never>(prefix: Explicit<P>, value: bigint | number): Id<P>;
+export function encode(prefix: string, value: bigint | number): string;
 export function encode(prefix: string, value: bigint | number): string {
   checkPrefix(prefix);
   let ts: number;
@@ -384,6 +401,8 @@ export class Entity {
   }
 
   /** Return a new ID such as `user_0JEZkG9znAe`. */
+  generate<P extends string = never>(prefix: Explicit<P>): Id<P>;
+  generate(prefix: string): string;
   generate(prefix: string): string {
     checkPrefix(prefix);
     this.#advance();
@@ -391,6 +410,8 @@ export class Entity {
   }
 
   /** Return a new ID with 22 extra random characters (~131 bits). */
+  secret<P extends string = never>(prefix: Explicit<P>): Id<P>;
+  secret(prefix: string): string;
   secret(prefix: string): string {
     checkPrefix(prefix);
     this.#advance();
@@ -403,7 +424,9 @@ export class Entity {
   }
 
   /** Whether `id` is well-formed (and has `prefix`, if given). */
-  isValid(id: string, prefix?: string): boolean {
+  isValid<P extends string>(id: unknown, prefix: P): id is Id<P>;
+  isValid(id: unknown, prefix?: string): boolean;
+  isValid(id: unknown, prefix?: string): boolean {
     return validWith(id, prefix, this.epoch);
   }
 
@@ -439,11 +462,15 @@ function gen(): Entity {
 }
 
 /** Return a new ID from the default generator. */
+export function generate<P extends string = never>(prefix: Explicit<P>): Id<P>;
+export function generate(prefix: string): string;
 export function generate(prefix: string): string {
   return gen().generate(prefix);
 }
 
 /** Return a new secret ID from the default generator. */
+export function secret<P extends string = never>(prefix: Explicit<P>): Id<P>;
+export function secret(prefix: string): string;
 export function secret(prefix: string): string {
   return gen().secret(prefix);
 }
@@ -459,7 +486,9 @@ export function parse(id: string): Parsed {
 }
 
 /** Whether `id` is well-formed (and has `prefix`, if given). */
-export function isValid(id: string, prefix?: string): boolean {
+export function isValid<P extends string>(id: unknown, prefix: P): id is Id<P>;
+export function isValid(id: unknown, prefix?: string): boolean;
+export function isValid(id: unknown, prefix?: string): boolean {
   return validWith(id, prefix, DEFAULT_EPOCH);
 }
 

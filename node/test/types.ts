@@ -1,5 +1,15 @@
 // Compile-only check that the published type declarations resolve and are usable.
-import { Entity, EntityError, encode, generate, parse, type Parsed } from "@deliberatelygeneric/entityid";
+import {
+  Entity,
+  EntityError,
+  encode,
+  generate,
+  isValid,
+  parse,
+  secret,
+  type Id,
+  type Parsed,
+} from "@deliberatelygeneric/entityid";
 
 const g: Entity = new Entity({ node: 1, epoch: 0, clock: () => Date.now(), sequenceStart: () => 0 });
 const id: string = g.generate("user") + generate("x") + g.secret("sk") + encode("x", 1n) + encode("x", 1);
@@ -8,3 +18,39 @@ const v: bigint = p.value + g.nextId();
 const d: Date = p.date;
 const ok: boolean = g.isValid(id, "user") && !(new EntityError("x") instanceof TypeError);
 void [v, d, ok];
+
+// Prefix types are opt-in: ordinary calls still return a plain string.
+let reassigned = generate("user");
+reassigned = "anything";
+const list = [generate("user"), g.secret("sk"), encode("x", 1)];
+list.push("anything");
+const mocked: ReturnType<typeof generate> = "anything";
+
+const userId: Id<"user"> = generate<"user">("user");
+const orderId: Id<"order"> = g.generate<"order">("order");
+const key: Id<"api_key"> = secret<"api_key">("api_key");
+const stored: Id<"user"> = encode<"user">("user", 1n);
+const plain: string = userId + "";
+
+// @ts-expect-error an order ID is not a user ID
+const wrongType: Id<"user"> = orderId;
+// @ts-expect-error api_key is not api
+const wrongPrefix: Id<"api"> = key;
+const annotated: Id<"user"> = generate("user"); // the annotation opts in too
+// @ts-expect-error the argument must match the annotation
+const mismatched: Id<"user"> = generate("order");
+// @ts-expect-error a prefix only known at run time can't be checked
+const dynamic: Id<"user"> = generate(plain);
+// @ts-expect-error a plain string has not been checked
+const unchecked: Id<"user"> = plain;
+// @ts-expect-error the argument must match the type
+generate<"user">("order");
+
+declare const input: unknown;
+if (isValid(input, "user")) {
+  const checked: Id<"user"> = input;
+  void checked;
+}
+const text: string = "user_00000000000";
+if (!g.isValid(text, "user")) text.length; // still a string when the check fails
+void [reassigned, list, mocked, stored, plain, wrongType, wrongPrefix, annotated, mismatched, dynamic, unchecked];
