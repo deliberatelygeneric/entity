@@ -85,6 +85,10 @@ def bump(new: str) -> None:
     old = check()
     if tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
         raise SystemExit(f"{new} is not greater than the current version {old}")
+    major = int(new.split(".")[0])
+    if major >= 2 and f"/entity/go/v{major}\n" not in read("go/go.mod"):
+        # Go refuses v2+ tags otherwise, and a pushed tag can't be taken back.
+        raise SystemExit(f"first change the module path in go/go.mod, and every import of it, to end in /v{major}")
 
     for path, pattern in LOCATIONS:
         text = read(path)
@@ -102,7 +106,7 @@ def bump(new: str) -> None:
         data["version"] = new
         if "packages" in data:
             data["packages"][""]["version"] = new
-        write(path, json.dumps(data, indent=2) + "\n")
+        write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
     for path, pattern in DOCS:
         write(path, re.sub(pattern, rf"\g<1>{new}\g<2>", read(path)))
