@@ -242,13 +242,16 @@ fn bad_node() {
 
 #[test]
 fn bad_epoch() {
-    for epoch in [-1, i64::MIN] {
+    let max = i64::MAX - entityid::MAX_TIMESTAMP; // epoch + timestamp must fit an i64
+    for epoch in [-1, i64::MIN, max + 1, i64::MAX] {
         assert_eq!(
             Entity::builder().node(0).epoch(epoch).build().unwrap_err(),
             Error::InvalidEpoch(epoch)
         );
     }
     assert!(Entity::builder().node(0).epoch(0).build().is_ok());
+    let g = Entity::builder().node(0).epoch(max).build().unwrap();
+    assert_eq!(g.parse("a_AzL8n0Y58m7").unwrap().timestamp, i64::MAX);
 }
 
 #[test]

@@ -118,6 +118,9 @@ pub const SECRET_LENGTH: usize = 22;
 /// Maximum prefix length.
 pub const MAX_PREFIX_LENGTH: usize = 32;
 
+/// The largest accepted epoch: keeps `epoch + timestamp` inside an `i64`.
+const MAX_EPOCH: i64 = MAX_VALUE - MAX_TIMESTAMP;
+
 const TIMESTAMP_BITS: u32 = 41;
 const NODE_BITS: u32 = 10;
 const SEQUENCE_BITS: u32 = 12;
@@ -158,7 +161,7 @@ pub enum Error {
     InvalidValue(i64),
     /// The node ID is outside `0..=1023` (from the builder or `ENTITY_NODE_ID`).
     InvalidNode(String),
-    /// The epoch is negative.
+    /// The epoch is negative or above `2^63 - 2^41`.
     InvalidEpoch(i64),
     /// The clock reports a time before the generator's epoch.
     ClockBeforeEpoch,
@@ -176,7 +179,7 @@ impl fmt::Display for Error {
             Error::InvalidId(reason) => write!(f, "invalid ID: {reason}"),
             Error::InvalidValue(v) => write!(f, "value out of range: {v} (must be 0-{MAX_VALUE})"),
             Error::InvalidNode(n) => write!(f, "node must be an integer 0-{MAX_NODE}, got {n:?}"),
-            Error::InvalidEpoch(e) => write!(f, "epoch must be a non-negative integer, got {e}"),
+            Error::InvalidEpoch(e) => write!(f, "epoch must be 0-{MAX_EPOCH}, got {e}"),
             Error::ClockBeforeEpoch => f.write_str("clock is before the epoch"),
             Error::Exhausted => f.write_str("timestamp space exhausted for this epoch"),
         }
@@ -594,7 +597,8 @@ impl EntityBuilder {
     /// # Errors
     ///
     /// [`Error::InvalidNode`] for a node above 1023 or an invalid
-    /// `ENTITY_NODE_ID`, and [`Error::InvalidEpoch`] for a negative epoch.
+    /// `ENTITY_NODE_ID`, and [`Error::InvalidEpoch`] for an epoch that is
+    /// negative or above `2^63 - 2^41`.
     pub fn build(self) -> Result<Entity, Error> {
         let node = match self.node {
             Some(n) => n,
@@ -606,7 +610,7 @@ impl EntityBuilder {
         if node > MAX_NODE {
             return Err(Error::InvalidNode(node.to_string()));
         }
-        if self.epoch < 0 {
+        if !(0..=MAX_EPOCH).contains(&self.epoch) {
             return Err(Error::InvalidEpoch(self.epoch));
         }
         Ok(Entity {

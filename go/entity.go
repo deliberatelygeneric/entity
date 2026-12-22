@@ -313,13 +313,16 @@ func WithNode(node int) Option {
 	}
 }
 
-// WithEpoch sets a custom epoch in Unix milliseconds (must be >= 0). IDs
+// maxEpoch keeps epoch + timestamp inside an int64.
+const maxEpoch = MaxValue - MaxTimestamp
+
+// WithEpoch sets a custom epoch in Unix milliseconds (0 to 2^63 - 2^41). IDs
 // generated with a custom epoch must be parsed with the same generator's
 // Parse method. The default is DefaultEpoch.
 func WithEpoch(ms int64) Option {
 	return func(c *config) error {
-		if ms < 0 {
-			return fmt.Errorf("%w: must be non-negative, got %d", ErrInvalidEpoch, ms)
+		if ms < 0 || ms > maxEpoch {
+			return fmt.Errorf("%w: must be 0-%d, got %d", ErrInvalidEpoch, maxEpoch, ms)
 		}
 		c.epoch = ms
 		return nil

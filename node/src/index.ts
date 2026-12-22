@@ -25,6 +25,7 @@ export const DEFAULT_EPOCH = 1_735_689_600_000;
 export const MAX_VALUE = 0x7fff_ffff_ffff_ffffn;
 
 const MAX_TIMESTAMP = 2 ** 41 - 1;
+const MAX_EPOCH = Number.MAX_SAFE_INTEGER - MAX_TIMESTAMP; // keeps epoch + timestamp exact
 const MAX_NODE = 1023;
 const MAX_SEQUENCE = 4095;
 const LOW = 4_194_304; // 2^22: the node + sequence word
@@ -330,8 +331,8 @@ export class Entity {
       throw new EntityError(`node must be an integer 0-${MAX_NODE}, got ${String(node)}`);
     }
     const epoch = opts.epoch === undefined ? DEFAULT_EPOCH : opts.epoch;
-    if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
-      throw new EntityError(`epoch must be a non-negative integer, got ${String(epoch)}`);
+    if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0 || epoch > MAX_EPOCH) {
+      throw new EntityError(`epoch must be an integer 0-${MAX_EPOCH}, got ${String(epoch)}`);
     }
     const clock = opts.clock === undefined ? Date.now : opts.clock;
     if (typeof clock !== "function") throw new EntityError("clock must be a function");

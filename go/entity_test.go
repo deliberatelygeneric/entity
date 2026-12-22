@@ -575,8 +575,15 @@ func TestBadNode(t *testing.T) {
 }
 
 func TestBadEpoch(t *testing.T) {
-	if _, err := New(WithNode(0), WithEpoch(-1)); !errors.Is(err, ErrInvalidEpoch) {
-		t.Fatalf("err = %v", err)
+	const max = MaxValue - MaxTimestamp // epoch + timestamp must fit an int64
+	for _, epoch := range []int64{-1, max + 1, MaxValue} {
+		if _, err := New(WithNode(0), WithEpoch(epoch)); !errors.Is(err, ErrInvalidEpoch) {
+			t.Fatalf("epoch %d: err = %v", epoch, err)
+		}
+	}
+	p, err := mustNew(t, WithNode(0), WithEpoch(max)).Parse("a_AzL8n0Y58m7")
+	if err != nil || p.Timestamp != MaxValue {
+		t.Fatalf("largest epoch: %d, %v", p.Timestamp, err)
 	}
 }
 

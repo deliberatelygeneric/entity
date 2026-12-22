@@ -350,7 +350,12 @@ describe("bad node", () => {
 });
 
 describe("bad epoch", () => {
-  for (const epoch of [-1, 1.5, "0", null, NaN, Infinity, 2 ** 53]) {
+  const max = Number.MAX_SAFE_INTEGER - (2 ** 41 - 1); // epoch + timestamp must stay exact
+  test("largest epoch is accepted", () => {
+    const p = new Entity({ node: 0, epoch: max }).parse("a_AzL8n0Y58m7");
+    assert.equal(p.timestamp, Number.MAX_SAFE_INTEGER);
+  });
+  for (const epoch of [-1, 1.5, "0", null, NaN, Infinity, 2 ** 53, max + 1]) {
     test(`epoch ${String(epoch)}`, () => {
       assert.throws(() => new Entity({ node: 0, epoch }), isEntityError);
     });
