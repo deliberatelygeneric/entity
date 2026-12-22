@@ -1,4 +1,26 @@
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+// As <windows.h> does without NOMINMAX: the header must still compile. The
+// standard headers come first because some of them undefine these macros.
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#define max(a, b) (((a) > (b)) ? (a) : (b))
 #include <entity/entity.hpp>
+#undef min
+#undef max
 
 #include <algorithm>
 #include <climits>
@@ -542,6 +564,21 @@ TEST(error_type) {
     CHECK(false);
   } catch (const std::invalid_argument& e) {
     CHECK(std::string(e.what()).find("separator") != std::string::npos);
+  }
+}
+
+TEST(parsed_equality) {
+  CHECK(entity::parse("user_00000000001") == entity::parse("user_00000000001"));
+  CHECK(entity::parse("user_00000000001") != entity::parse("user_00000000002"));
+  CHECK(entity::parse("user_00000000001") != entity::parse("org_00000000001"));
+}
+
+TEST(messages_have_no_control_characters) {
+  try {
+    entity::encode("user\nFAKE LOG LINE", 1);
+    CHECK(false);
+  } catch (const Error& e) {
+    CHECK_EQ(std::string(e.what()), std::string("invalid prefix: \"user?FAKE LOG LINE\""));
   }
 }
 

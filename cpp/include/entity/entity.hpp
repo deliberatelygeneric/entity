@@ -67,7 +67,7 @@ inline constexpr int SEQUENCE_BITS = 12;
 inline constexpr std::int64_t MAX_TIMESTAMP = (std::int64_t{1} << TIMESTAMP_BITS) - 1;
 inline constexpr int MAX_NODE = (1 << NODE_BITS) - 1;
 inline constexpr int MAX_SEQUENCE = (1 << SEQUENCE_BITS) - 1;
-inline constexpr std::int64_t MAX_VALUE = std::numeric_limits<std::int64_t>::max();
+inline constexpr std::int64_t MAX_VALUE = (std::numeric_limits<std::int64_t>::max)();
 
 /// Largest accepted epoch: keeps `timestamp + epoch` inside int64.
 inline constexpr std::int64_t MAX_EPOCH = MAX_VALUE - MAX_TIMESTAMP;
@@ -112,6 +112,11 @@ struct Parsed {
   int node = 0;
   int sequence = 0;
   bool secret = false;
+
+  friend bool operator==(const Parsed& a, const Parsed& b) noexcept {
+    return a.prefix == b.prefix && a.value == b.value && a.timestamp == b.timestamp && a.secret == b.secret;
+  }
+  friend bool operator!=(const Parsed& a, const Parsed& b) noexcept { return !(a == b); }
 
   /// Creation time as a system_clock time point.
   std::chrono::system_clock::time_point time_point() const {
@@ -255,12 +260,19 @@ inline bool is_valid(std::string_view id, std::optional<std::string_view> prefix
   return !prefix || v.prefix == *prefix;
 }
 
+/// Quotes a value for an error message, without control characters that could forge log lines.
+inline std::string quote(std::string_view value) {
+  std::string out("\"");
+  for (const char c : value) {
+    const auto byte = static_cast<unsigned char>(c);
+    out += byte < 0x20 || byte == 0x7F ? '?' : c;
+  }
+  return out += '"';
+}
+
 inline void check_prefix(std::string_view prefix) {
   if (!valid_prefix(prefix)) {
-    std::string msg("invalid prefix: \"");
-    msg.append(prefix.data(), prefix.size());
-    msg += '"';
-    throw Error(Error::Code::InvalidPrefix, msg);
+    throw Error(Error::Code::InvalidPrefix, "invalid prefix: " + quote(prefix));
   }
 }
 
@@ -316,7 +328,7 @@ inline void random62(char* out, std::size_t n) {
   std::size_t i = 0;
   while (i < n) {
     // 248/256 of bytes are accepted, so n + n/8 + 4 bytes almost always suffice.
-    const std::size_t want = std::min(sizeof(buf), (n - i) + (n - i) / 8 + 4);
+    const std::size_t want = (std::min)(sizeof(buf), (n - i) + (n - i) / 8 + 4);
     random_bytes(buf, want);
     for (std::size_t k = 0; k < want && i < n; ++k) {
       if (buf[k] < 248) out[i++] = ALPHABET[buf[k] % 62];  // 248 = 62 * 4
@@ -363,10 +375,7 @@ inline std::optional<int> node_from_env() {
     else value = value * 10 + (s[i] - '0');
   }
   if (!ok || value > MAX_NODE) {
-    std::string msg("ENTITY_NODE_ID must be an integer 0-1023, got \"");
-    msg.append(s.data(), s.size());
-    msg += '"';
-    throw Error(Error::Code::InvalidNode, msg);
+    throw Error(Error::Code::InvalidNode, "ENTITY_NODE_ID must be an integer 0-1023, got " + quote(s));
   }
   return value;
 }
