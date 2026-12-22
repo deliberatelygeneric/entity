@@ -30,6 +30,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -65,8 +66,9 @@ const (
 	NodeEnv = "ENTITY_NODE_ID"
 )
 
-// Sentinel errors. Every error returned by this package wraps one of these,
-// so callers can test for them with errors.Is.
+// Sentinel errors, for use with errors.Is. Every error returned by this package
+// wraps one of these, except a failure of the operating system's secure random
+// source, which wraps that failure.
 var (
 	ErrInvalidPrefix    = errors.New("entity: invalid prefix")
 	ErrInvalidID        = errors.New("entity: invalid ID")
@@ -455,20 +457,20 @@ func (g *Generator) NextID() (int64, error) {
 	if clock < g.epoch {
 		return 0, ErrClockBeforeEpoch
 	}
-	now := clock - g.epoch
-	if now > g.last {
-		g.last = now
-		g.sequence = g.nextStart()
-	} else {
-		g.sequence++
-		if g.sequence > MaxSequence {
-			g.last++
-			g.sequence = 0
+	last, sequence := g.last, g.sequence+1
+	if now := clock - g.epoch; now > last {
+		if now > MaxTimestamp {
+			return 0, ErrExhausted
 		}
+		last, sequence = now, g.nextStart()
+	} else if sequence > MaxSequence {
+		last, sequence = last+1, 0
 	}
-	if g.last > MaxTimestamp {
+	// Checked before saving, so a failed call leaves the state as it was.
+	if last > MaxTimestamp {
 		return 0, ErrExhausted
 	}
+	g.last, g.sequence = last, sequence
 	return g.last<<(NodeBits+SequenceBits) | g.node<<SequenceBits | g.sequence, nil
 }
 
@@ -525,15 +527,22 @@ func (g *Generator) FirstIDAt(t time.Time) (int64, error) { return firstIDAt(t, 
 // Package-level convenience API
 // --------------------------------------------------------------------------
 
-var (
-	defaultOnce sync.Once
-	defaultGen  *Generator
-	defaultErr  error
-)
+var defaultGen atomic.Pointer[Generator]
 
+// defaultGenerator creates the shared generator on first use. A failure, such
+// as an invalid ENTITY_NODE_ID, is not cached, so the next call tries again.
 func defaultGenerator() (*Generator, error) {
-	defaultOnce.Do(func() { defaultGen, defaultErr = New() })
-	return defaultGen, defaultErr
+	if g := defaultGen.Load(); g != nil {
+		return g, nil
+	}
+	g, err := New()
+	if err != nil {
+		return nil, err
+	}
+	if !defaultGen.CompareAndSwap(nil, g) {
+		g = defaultGen.Load() // another goroutine got there first
+	}
+	return g, nil
 }
 
 // Generate returns a new ID from the default generator.

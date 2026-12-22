@@ -47,6 +47,9 @@ type vectorFile struct {
 func loadVectors(t testing.TB) vectorFile {
 	t.Helper()
 	raw, err := os.ReadFile("../spec/vectors.json")
+	if errors.Is(err, os.ErrNotExist) && os.Getenv("CI") == "" {
+		t.Skip("spec/vectors.json is only in the repository, not in the published module")
+	}
 	if err != nil {
 		t.Fatalf("reading vectors: %v", err)
 	}
@@ -425,7 +428,7 @@ func TestBorrowedMillisecondStartsAtZero(t *testing.T) {
 }
 
 func TestSequenceStartUsesLow12Bits(t *testing.T) {
-	for in, want := range map[int]int{4096*3 + 42: 42, -1: 4095, -4096: 0, -4095: 1, 1 << 40: 0} {
+	for in, want := range map[int]int{4096*3 + 42: 42, -1: 4095, -4096: 0, -4095: 1, 1 << 30: 0} {
 		g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)),
 			WithSequenceStart(func() int { return in }))
 		v, err := g.NextID()
@@ -610,7 +613,7 @@ func TestTimestampExhaustion(t *testing.T) {
 }
 
 func TestBadNode(t *testing.T) {
-	for _, n := range []int{-1, 1024, 1 << 40} {
+	for _, n := range []int{-1, 1024, 1 << 30} {
 		if _, err := New(WithNode(n)); !errors.Is(err, ErrInvalidNode) {
 			t.Errorf("WithNode(%d): %v", n, err)
 		}
@@ -676,7 +679,7 @@ func TestBadNodeEnv(t *testing.T) {
 }
 
 func TestDefaultGeneratorPropagatesEnvError(t *testing.T) {
-	reset := func() { defaultOnce, defaultGen, defaultErr = sync.Once{}, nil, nil }
+	reset := func() { defaultGen.Store(nil) }
 	reset()
 	t.Cleanup(reset)
 	t.Setenv(NodeEnv, "9999")
@@ -702,6 +705,32 @@ func TestDefaultGeneratorPropagatesEnvError(t *testing.T) {
 	}
 	if node := int(v>>SequenceBits) & MaxNode; node != 12 {
 		t.Fatalf("default node = %d", node)
+	}
+}
+
+func TestDefaultGeneratorRecoversFromBadEnv(t *testing.T) {
+	saved := defaultGen.Swap(nil)
+	defer defaultGen.Store(saved)
+	t.Setenv(NodeEnv, "abc")
+	if _, err := Generate("user"); !errors.Is(err, ErrInvalidNode) {
+		t.Fatalf("err = %v", err)
+	}
+	t.Setenv(NodeEnv, "7")
+	id, err := Generate("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Parse(id); p.Node != 7 {
+		t.Fatalf("node = %d, want 7", p.Node)
+	}
+}
+
+func TestExtremeClockStaysExhausted(t *testing.T) {
+	g := mustNew(t, WithNode(0), WithEpoch(0), WithClock(fixed(MaxValue)))
+	for i := 0; i < 5000; i++ {
+		if id, err := g.NextID(); !errors.Is(err, ErrExhausted) {
+			t.Fatalf("call %d = %d, %v", i, id, err)
+		}
 	}
 }
 
