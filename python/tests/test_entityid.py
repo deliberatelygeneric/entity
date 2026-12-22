@@ -1,8 +1,11 @@
 import copy
+import dataclasses
 import json
 import os
 import pathlib
 import pickle
+import random
+import re
 import signal
 import threading
 from datetime import datetime, timedelta, timezone
@@ -407,3 +410,73 @@ def test_huge_integers_raise_entity_error():
 
 def test_error_is_value_error():
     assert issubclass(EntityError, ValueError)
+
+
+# --------------------------------------------------------------------------- #
+# The fast paths against slow, obvious ones
+# --------------------------------------------------------------------------- #
+
+
+def reference_encode(value):
+    body = ""
+    for _ in range(11):
+        value, digit = divmod(value, 62)
+        body = entityid.ALPHABET[digit] + body
+    return body
+
+
+def reference_parse(id_):
+    m = re.fullmatch(r"(.*)_([0-9A-Za-z]{11})([0-9A-Za-z]{22})?", id_, re.S)
+    if not m or len(m[1]) > 32 or not re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)*", m[1]):
+        return None
+    value = 0
+    for c in m[2]:
+        value = value * 62 + entityid.ALPHABET.index(c)
+    if value > MAX_VALUE:
+        return None
+    return entityid.Parsed(
+        prefix=m[1],
+        value=value,
+        timestamp=(value >> 22) + DEFAULT_EPOCH,
+        node=(value >> 12) & 1023,
+        sequence=value & 4095,
+        secret=m[3] is not None,
+    )
+
+
+def test_encode_agrees_with_reference():
+    rng = random.Random(1)
+    for _ in range(10_000):
+        value = rng.getrandbits(rng.randint(1, 63))
+        assert entityid.encode("x", value) == "x_" + reference_encode(value)
+
+
+def test_parse_agrees_with_reference_on_damaged_ids():
+    rng = random.Random(1)
+    chars = entityid.ALPHABET + "_-!\u00e9\n "
+    rejected = 0
+    for _ in range(20_000):
+        # 0-B as the first digit straddles the largest value, "AzL8n0Y58m7".
+        body = rng.choice(entityid.ALPHABET[:12]) + "".join(rng.choices(entityid.ALPHABET, k=rng.choice((10, 32))))
+        id_ = rng.choice(("a", "user", "api_key", "a" * 32)) + "_" + body
+        for _ in range(rng.randrange(3)):
+            at = rng.randrange(len(id_))
+            id_ = id_[:at] + rng.choice((rng.choice(chars), rng.choice(chars), "")) + id_[at + rng.randrange(2) :]
+        expected = reference_parse(id_)
+        assert entityid.is_valid(id_) is (expected is not None), id_
+        if expected is not None:
+            assert entityid.parse(id_) == expected
+        else:
+            rejected += 1
+            with pytest.raises(EntityError):
+                entityid.parse(id_)
+    assert 4_000 < rejected < 16_000
+
+
+def test_parsed_is_an_ordinary_frozen_dataclass():
+    p = entityid.parse("user_0JEZkG9znAe")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        p.node = 1
+    assert dataclasses.replace(p, node=1).node == 1
+    assert pickle.loads(pickle.dumps(p)) == copy.deepcopy(p) == p
+    assert hash(copy.copy(p)) == hash(p)

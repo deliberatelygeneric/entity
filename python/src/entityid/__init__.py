@@ -53,9 +53,14 @@ SECRET_LENGTH = 22
 MAX_PREFIX_LENGTH = 32
 
 _PREFIX_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
-_BODY_RE = re.compile(rf"[0-9A-Za-z]{{{BODY_LENGTH}}}(?:[0-9A-Za-z]{{{SECRET_LENGTH}}})?")
+_ID_RE = re.compile(rf"({_PREFIX_RE.pattern})_([0-9A-Za-z]{{{BODY_LENGTH}}})([0-9A-Za-z]{{{SECRET_LENGTH}}})?")
+MAX_ID_LENGTH = MAX_PREFIX_LENGTH + 1 + BODY_LENGTH + SECRET_LENGTH
+_MAX_BODY = "AzL8n0Y58m7"  # MAX_VALUE in base62; string order is numeric order
 _INDEX = {c: i for i, c in enumerate(ALPHABET)}
 _PAIRS = [a + b for a in ALPHABET for b in ALPHABET]  # two digits at a time: 62 * 62 = 3844
+_PAIR_INDEX = {pair: i for i, pair in enumerate(_PAIRS)}
+_D4 = 62**4
+_D8 = 62**8
 # Random bytes to characters: 248 = 62 * 4, so dropping bytes >= 248 avoids modulo bias.
 _BYTE_CHARS = bytes(ord(ALPHABET[b % 62]) for b in range(256))
 _REJECTED_BYTES = bytes(range(248, 256))
@@ -74,7 +79,7 @@ class EntityError(ValueError):
         self.code = code
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Parsed:
     """The decoded parts of an Entity ID."""
 
@@ -84,6 +89,16 @@ class Parsed:
     node: int
     sequence: int
     secret: bool
+
+    # The generated __init__ of a frozen dataclass is about twice as slow.
+    def __init__(self, prefix: str, value: int, timestamp: int, node: int, sequence: int, secret: bool) -> None:
+        fields = self.__dict__
+        fields["prefix"] = prefix
+        fields["value"] = value
+        fields["timestamp"] = timestamp
+        fields["node"] = node
+        fields["sequence"] = sequence
+        fields["secret"] = secret
 
     @property
     def datetime(self) -> datetime:
@@ -104,18 +119,26 @@ def _valid_prefix(prefix: str) -> bool:
     )
 
 
+_last_prefix: Optional[str] = None  # the last prefix that passed, so repeats skip the regex
+
+
 def _check_prefix(prefix: str) -> None:
+    global _last_prefix
+    if prefix is _last_prefix and prefix is not None:
+        return
     if not _valid_prefix(prefix):
         raise EntityError(f"invalid prefix: {prefix!r}", "invalid_prefix")
+    _last_prefix = prefix
 
 
 def _encode62(value: int) -> str:
-    value, e = divmod(value, 3844)
-    value, d = divmod(value, 3844)
-    value, c = divmod(value, 3844)
-    value, b = divmod(value, 3844)
-    first, a = divmod(value, 3844)
-    return ALPHABET[first] + _PAIRS[a] + _PAIRS[b] + _PAIRS[c] + _PAIRS[d] + _PAIRS[e]
+    high, low = divmod(value, _D8)
+    mid, low = divmod(low, _D4)
+    pairs = _PAIRS
+    return (
+        f"{ALPHABET[high // 3844]}{pairs[high % 3844]}"
+        f"{pairs[mid // 3844]}{pairs[mid % 3844]}{pairs[low // 3844]}{pairs[low % 3844]}"
+    )
 
 
 def _show(value: object) -> str:
@@ -126,18 +149,19 @@ def _show(value: object) -> str:
 
 
 def _decode62(body: str) -> int:
-    value = 0
-    for c in body:
-        value = value * 62 + _INDEX[c]
-    if value > MAX_VALUE:
-        raise EntityError("ID value overflows 63 bits")
-    return value
+    pairs = _PAIR_INDEX
+    return (
+        (_INDEX[body[0]] * 3844 + pairs[body[1:3]]) * _D8
+        + (pairs[body[3:5]] * 3844 + pairs[body[5:7]]) * _D4
+        + pairs[body[7:9]] * 3844
+        + pairs[body[9:11]]
+    )
 
 
 def _random62(length: int) -> str:
-    out = b""
+    out = os.urandom(length + 10).translate(_BYTE_CHARS, _REJECTED_BYTES)
     while len(out) < length:
-        out += _secrets.token_bytes(length + 10).translate(_BYTE_CHARS, _REJECTED_BYTES)
+        out += os.urandom(length + 10).translate(_BYTE_CHARS, _REJECTED_BYTES)
     return out[:length].decode("ascii")
 
 
@@ -149,30 +173,44 @@ def encode(prefix: str, value: int) -> str:
     return f"{prefix}_{_encode62(value)}"
 
 
-def _decode(id: str) -> Tuple[str, int, bool]:
-    """Split and check an ID, returning its prefix, value and whether it is a secret."""
+def _match(id: str) -> Optional["re.Match[str]"]:
+    """Match an ID into prefix, body and secret, or return None if it is malformed."""
+    if not isinstance(id, str) or len(id) > MAX_ID_LENGTH:
+        return None
+    match = _ID_RE.fullmatch(id)
+    if match is None or match.end(1) > MAX_PREFIX_LENGTH or match[2] > _MAX_BODY:
+        return None
+    return match
+
+
+def _explain(id: str) -> EntityError:
+    """Say why :func:`_match` turned an ID down."""
     if not isinstance(id, str):
-        raise EntityError("ID must be a string")
+        return EntityError("ID must be a string")
     prefix, sep, body = id.rpartition("_")
     if not sep:
-        raise EntityError("missing prefix separator in ID")
+        return EntityError("missing prefix separator in ID")
     if not _valid_prefix(prefix):
         # Not echoed: with stray text after a secret ID, this holds the secret.
-        raise EntityError("invalid prefix in ID")
-    if _BODY_RE.fullmatch(body) is None:
-        raise EntityError("invalid length or character in ID")
-    return prefix, _decode62(body[:BODY_LENGTH]), len(body) > BODY_LENGTH
+        return EntityError("invalid prefix in ID")
+    if _ID_RE.fullmatch(id) is None:
+        return EntityError("invalid length or character in ID")
+    return EntityError("ID value overflows 63 bits")
 
 
 def _parse(id: str, epoch: int) -> Parsed:
-    prefix, value, is_secret = _decode(id)
+    match = _match(id)
+    if match is None:
+        raise _explain(id)
+    prefix, body, secret_part = match.groups()
+    value = _decode62(body)
     return Parsed(
-        prefix=prefix,
-        value=value,
-        timestamp=(value >> (NODE_BITS + SEQUENCE_BITS)) + epoch,
-        node=(value >> SEQUENCE_BITS) & MAX_NODE,
-        sequence=value & MAX_SEQUENCE,
-        secret=is_secret,
+        prefix,
+        value,
+        (value >> 22) + epoch,
+        (value >> 12) & MAX_NODE,
+        value & MAX_SEQUENCE,
+        secret_part is not None,
     )
 
 
@@ -194,10 +232,8 @@ def _first_id_at(when: Union[datetime, int], epoch: int) -> int:
 
 
 def _is_valid(id: str, prefix: Optional[str]) -> bool:
-    try:
-        return _decode(id)[0] == prefix or prefix is None
-    except EntityError:
-        return False
+    match = _match(id)
+    return match is not None and (prefix is None or match[1] == prefix)
 
 
 def _node_from_env() -> Optional[int]:
@@ -365,12 +401,12 @@ def _gen() -> Entity:
 
 def generate(prefix: str) -> str:
     """Return a new ID from the default generator."""
-    return _gen().generate(prefix)
+    return (_default or _gen()).generate(prefix)
 
 
 def secret(prefix: str) -> str:
     """Return a new secret ID from the default generator."""
-    return _gen().secret(prefix)
+    return (_default or _gen()).secret(prefix)
 
 
 def next_id() -> int:
