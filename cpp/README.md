@@ -39,6 +39,10 @@ Errors are thrown as `entity::Error` (derived from `std::invalid_argument`). Cal
 `entity::Error::Code`: `InvalidPrefix`, `InvalidId`, `InvalidNode`, `InvalidEpoch`,
 `ClockBeforeEpoch` or `Exhausted`.
 
+Shared libraries in one process share the default generator. Windows DLLs, and libraries loaded with
+`dlopen(..., RTLD_LOCAL)`, may each get their own: there, pass one `Generator` around or give each its own node,
+because two generators with the same `ENTITY_NODE_ID` can repeat IDs.
+
 Secrets come from `getentropy(3)` where it exists (Linux, macOS, the BSDs), else from
 `std::random_device`, one per thread. With MSVC that is `rand_s`.
 

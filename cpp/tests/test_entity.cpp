@@ -616,8 +616,20 @@ TEST(errors_never_leak_the_id) {
   try {
     entity::parse(good + "x");
   } catch (const Error& e) {
-    CHECK_EQ(std::string(e.what()), "invalid ID length (prefix \"api_key\")");
+    CHECK_EQ(std::string(e.what()), "invalid ID length");
   }
+}
+
+TEST(time_point_out_of_range_is_an_error) {
+  entity::Parsed p;
+  p.timestamp = entity::MAX_EPOCH;
+  bool threw = false;
+  try {
+    p.time_point();
+  } catch (const Error& e) {
+    threw = e.code() == Error::Code::InvalidEpoch;
+  }
+  CHECK(threw);
 }
 
 TEST(valid_prefix_edges) {

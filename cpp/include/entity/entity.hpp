@@ -42,6 +42,14 @@
 #define ENTITY_HAS_GETENTROPY 0
 #endif
 
+// Keeps one default generator per process, even across shared libraries built
+// with -fvisibility=hidden: two of them would repeat IDs under one node.
+#if defined(__GNUC__) && !defined(_WIN32)
+#define ENTITY_SHARED __attribute__((visibility("default")))
+#else
+#define ENTITY_SHARED
+#endif
+
 #define ENTITY_VERSION_MAJOR 1
 #define ENTITY_VERSION_MINOR 1
 #define ENTITY_VERSION_PATCH 0
@@ -119,11 +127,15 @@ struct Parsed {
   }
   friend bool operator!=(const Parsed& a, const Parsed& b) noexcept { return !(a == b); }
 
-  /// Creation time as a system_clock time point.
+  /// Creation time as a system_clock time point. Throws Error(InvalidEpoch) if
+  /// a custom epoch puts it past the clock's range (year 2262 with libstdc++).
   std::chrono::system_clock::time_point time_point() const {
-    return std::chrono::system_clock::time_point(
-        std::chrono::duration_cast<std::chrono::system_clock::duration>(
-            std::chrono::milliseconds(timestamp)));
+    using std::chrono::milliseconds;
+    using clock = std::chrono::system_clock;
+    if (timestamp > std::chrono::duration_cast<milliseconds>((clock::duration::max)()).count()) {
+      throw Error(Error::Code::InvalidEpoch, "timestamp is out of range for system_clock");
+    }
+    return clock::time_point(std::chrono::duration_cast<clock::duration>(milliseconds(timestamp)));
   }
 };
 
@@ -234,17 +246,8 @@ inline Status parse_view(std::string_view id, View& out) noexcept {
 inline Parsed parse(std::string_view id, std::int64_t epoch) {
   View v;
   const Status s = parse_view(id, v);
-  if (s != Status::Ok) {
-    // Never echo the ID itself: a rejected secret must not leak into logs.
-    // The prefix is included once it has been validated.
-    std::string msg(status_message(s));
-    if (s != Status::NoSeparator && s != Status::BadPrefix) {
-      msg += " (prefix \"";
-      msg.append(v.prefix.data(), v.prefix.size());
-      msg += "\")";
-    }
-    throw Error(Error::Code::InvalidId, msg);
-  }
+  // Never echo any of the ID: a rejected secret must not leak into logs.
+  if (s != Status::Ok) throw Error(Error::Code::InvalidId, std::string(status_message(s)));
   Parsed p;
   p.prefix.assign(v.prefix.data(), v.prefix.size());
   p.value = v.value;
@@ -290,8 +293,8 @@ inline std::string build(std::string_view prefix, std::int64_t value, std::size_
 }
 
 // Cryptographically secure randomness. Secrets use getentropy(3) where
-// available (Linux: the getrandom(2) kernel CSPRNG). Everywhere else, and for
-// the random node, std::random_device is used, one instance per thread. With
+// available (Linux: the getrandom(2) kernel CSPRNG). Everywhere else
+// std::random_device is used, one instance per thread. With
 // libstdc++ on POSIX we explicitly request "/dev/urandom" (the same kernel
 // CSPRNG) instead of the implementation-defined default. libc++ uses
 // /dev/urandom (Linux) or arc4random (Apple/BSD); MSVC uses rand_s
@@ -355,7 +358,7 @@ inline std::uint64_t random_seed() {
   return seed;
 }
 
-inline int random_node() { return static_cast<int>(random_source()() & static_cast<unsigned>(MAX_NODE)); }
+inline int random_node() { return static_cast<int>(random_seed() & static_cast<std::uint64_t>(MAX_NODE)); }
 
 /// Reads ENTITY_NODE_ID. Unset or empty: nullopt. Otherwise 1-4 ASCII digits <= 1023, or throws.
 inline std::optional<int> node_from_env() {
@@ -558,7 +561,7 @@ class Generator {
 /// The lazily created process-wide generator (default epoch, node from
 /// $ENTITY_NODE_ID or random). Throws Error(InvalidNode) on a bad
 /// ENTITY_NODE_ID; construction is retried on the next call.
-inline Generator& default_generator() {
+ENTITY_SHARED inline Generator& default_generator() {
   static Generator instance;
   return instance;
 }
