@@ -21,8 +21,8 @@ Versioning rules for Entity:
 
 ### Added
 
-- **C#** (.NET 10+, `EntityId` on NuGet) and **Ruby** (3.3+, `entityid` on
-  RubyGems) implementations.
+- **C#** (.NET 10+) and **Ruby** (3.3+) implementations. They aren't on NuGet or
+  RubyGems yet; their READMEs show how to install them from GitHub.
 - `first_id_at` (`firstIdAt`, `FirstIDAt`, `FirstIdAt`) in every language: the
   smallest ID a time can have, for querying by creation time on the primary key.
 - TypeScript: opt-in `Id<"user">` types, so the compiler catches an order ID

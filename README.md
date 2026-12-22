@@ -60,8 +60,8 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Rust       | `cargo add entityid`                                          |
 | C++17      | header-only: [CMake `FetchContent`](cpp/) or copy [`entity.hpp`](cpp/include/entity/entity.hpp) |
 | Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
-| C# (.NET 10+) | `dotnet add package EntityId`                              |
-| Ruby 3.3+  | `gem install entityid`                                        |
+| C# (.NET 10+) | not on NuGet yet: [install from GitHub](csharp/#install)   |
+| Ruby 3.3+  | not on RubyGems yet: [install from GitHub](ruby/#install)     |
 
 ## Normal IDs and secret IDs
 

@@ -239,6 +239,7 @@ jobs:
   # The NuGet and RubyGems jobs skip a tag from before these packages existed.
   nuget:
     name: NuGet
+    if: vars.NUGET_USER != '' # skipped until set up, see CONTRIBUTING.md
     needs: [plan, tag]
     runs-on: ubuntu-latest
     permissions:
@@ -279,6 +280,7 @@ jobs:
 
   rubygems:
     name: RubyGems
+    if: vars.RUBYGEMS_OWNER_ID != '' # skipped until set up, see CONTRIBUTING.md
     needs: [plan, tag]
     runs-on: ubuntu-latest
     permissions:
@@ -361,8 +363,8 @@ jobs:
           | Go | \`go get github.com/deliberatelygeneric/entity/go@v$VERSION\` |
           | Rust | \`cargo add entityid@$VERSION\` |
           | Java | \`io.github.deliberatelygeneric:entityid:$VERSION\` |
-          | C# | \`dotnet add package EntityId --version $VERSION\` |
-          | Ruby | \`gem install entityid -v $VERSION\` |
+          | C# | [from GitHub](https://github.com/deliberatelygeneric/entity/tree/v$VERSION/csharp#install) |
+          | Ruby | [from GitHub](https://github.com/deliberatelygeneric/entity/tree/v$VERSION/ruby#install) |
           | C++ | CMake \`FetchContent\` with \`GIT_TAG v$VERSION\` |
           EOF
           gh release create "v$VERSION" --title "Entity $VERSION" --notes-file notes.md --verify-tag

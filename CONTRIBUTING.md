@@ -54,8 +54,8 @@ go/                    Go                          (github.com/deliberatelygener
 rust/                  Rust                        (crates.io: entityid)
 cpp/                   header-only C++17           (CMake: entity::entity)
 java/                  Java 11+                    (Maven: io.github.deliberatelygeneric:entityid)
-csharp/                C#, .NET 10+                (NuGet: EntityId)
-ruby/                  Ruby 3.3+                   (RubyGems: entityid)
+csharp/                C#, .NET 10+                (not on NuGet yet)
+ruby/                  Ruby 3.3+                   (not on RubyGems yet)
 ```
 
 **Python is the reference implementation.** It is the one used to generate the
@@ -151,8 +151,8 @@ changelog. It publishes to NuGet and RubyGems too, once they are set up (below).
 A registry that already has the version is skipped, so a failed release can be
 finished with **Actions → Release → Run workflow**.
 
-NuGet and RubyGems need setting up once, before the first release that includes
-C# and Ruby. Until then those two jobs fail and the others still publish:
+C# and Ruby aren't published yet: their jobs are skipped until the repository
+variables below exist. To start publishing, set up each registry once:
 
 - **NuGet**: add a trusted publishing policy for repository
   `deliberatelygeneric/entity` and workflow `release.yml`, then set the
@@ -160,6 +160,9 @@ C# and Ruby. Until then those two jobs fail and the others still publish:
 - **RubyGems**: add a pending trusted publisher for the gem `entityid` with the
   same repository and workflow, then set the repository variable
   `RUBYGEMS_OWNER_ID` to the account ID shown on that page.
+
+Then replace the "not on NuGet yet" and "not on RubyGems yet" notes in the READMEs,
+this file and the release workflow's install table, and release a new version.
 
 A major version also needs the Go module path to end in `/vN`. The bump refuses to
 run until `go/go.mod` says so.
