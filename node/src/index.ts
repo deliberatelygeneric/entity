@@ -115,9 +115,8 @@ for (let i = 0; i < D2; i++) PAIRS[i] = ALPHABET[(i / 62) | 0] + ALPHABET[i % 62
 const INDEX = new Int8Array(128).fill(-1);
 for (let i = 0; i < 62; i++) INDEX[ALPHABET.charCodeAt(i)] = i;
 
-/** Byte -> base62 char for bytes < 248, else "" (rejected). */
-const BYTE_CHARS: string[] = new Array(256);
-for (let i = 0; i < 256; i++) BYTE_CHARS[i] = i < 248 ? ALPHABET[i % 62] : "";
+/** 16-bit values below this map evenly onto the 3,844 pairs; the rest are rejected. */
+const PAIR_LIMIT = D2 * 17; // 65_348
 
 // --------------------------------------------------------------------------- //
 // Encoding helpers
@@ -200,15 +199,25 @@ function encodeParts(ts: number, low: number): string {
   );
 }
 
+/** The digit at `i`, or -1 if it isn't base62. */
 function digit(s: string, i: number): number {
   const c = s.charCodeAt(i);
-  const d = c < 128 ? INDEX[c] : -1;
-  if (d < 0) throw new EntityError("invalid character in ID");
-  return d;
+  return c < 128 ? INDEX[c] : -1;
 }
 
+/** The value of the three characters from `i`, or -1 if one of them isn't base62. */
+function chunk3(s: string, i: number): number {
+  const a = digit(s, i);
+  const b = digit(s, i + 1);
+  const c = digit(s, i + 2);
+  return (a | b | c) < 0 ? -1 : (a * 62 + b) * 62 + c;
+}
+
+/** Like {@link chunk3}, for four characters. */
 function chunk4(s: string, i: number): number {
-  return ((digit(s, i) * 62 + digit(s, i + 1)) * 62 + digit(s, i + 2)) * 62 + digit(s, i + 3);
+  const abc = chunk3(s, i);
+  const d = digit(s, i + 3);
+  return (abc | d) < 0 ? -1 : abc * 62 + d;
 }
 
 /** Quotes a value for an error message, with every control character escaped. */
@@ -231,17 +240,22 @@ function randomSource(): RandomSource {
 
 // Refilled for every secret. Keeping spare bytes for later would be faster, but
 // processes started from one Node startup snapshot would then share them.
-const scratch = new Uint8Array(SECRET_LENGTH + 10);
+const scratch = new Uint16Array(SECRET_LENGTH / 2 + 5);
 
-function random62(length: number): string {
+/** `SECRET_LENGTH` random characters, two at a time. */
+function randomSecret(): string {
+  const source = randomSource();
   let out = "";
-  while (out.length < length) {
-    randomSource().getRandomValues(scratch);
-    for (let i = 0; i < scratch.length && out.length < length; i++) {
-      out += BYTE_CHARS[scratch[i]]; // "" for bytes >= 248 = 62 * 4: no modulo bias
+  let pairs = 0;
+  for (;;) {
+    source.getRandomValues(scratch);
+    for (let i = 0; i < scratch.length; i++) {
+      const r = scratch[i];
+      if (r >= PAIR_LIMIT) continue; // no modulo bias
+      out += PAIRS[r % D2];
+      if (++pairs === SECRET_LENGTH / 2) return out;
     }
   }
-  return out;
 }
 
 /** Render a stored 63-bit integer as an Entity ID string. */
@@ -264,47 +278,61 @@ export function encode(prefix: string, value: bigint | number): string {
   return prefix + "_" + encodeParts(ts, low);
 }
 
-function parseWith(id: unknown, epoch: number): Parsed {
-  if (typeof id !== "string") throw new EntityError("ID must be a string");
+// What decode() found. Returning an object from it would make isValid slower.
+let decodedPrefix = "";
+const decoded = new Float64Array(2); // value >> 22, then node + sequence
+
+/**
+ * Decode `id` into the variables above. Returns what is wrong with it, or
+ * undefined if it is well-formed: creating an error is slow, and isValid
+ * doesn't need one.
+ */
+function decode(id: unknown): string | undefined {
+  if (typeof id !== "string") return "ID must be a string";
   const sep = id.lastIndexOf("_");
-  if (sep < 0) throw new EntityError("missing prefix separator in ID");
+  if (sep < 0) return "missing prefix separator in ID";
   const prefix = id.slice(0, sep);
   // Not echoed: with stray text after a secret ID, this holds the secret.
-  if (!isValidPrefix(prefix)) throw new EntityError("invalid prefix in ID");
+  if (!isValidPrefix(prefix)) return "invalid prefix in ID";
   const start = sep + 1;
   const len = id.length - start;
-  let secret: boolean;
-  if (len === BODY_LENGTH) {
-    secret = false;
-  } else if (len === BODY_LENGTH + SECRET_LENGTH) {
-    secret = true;
+  if (len !== BODY_LENGTH) {
+    if (len !== BODY_LENGTH + SECRET_LENGTH) return "invalid ID length";
     for (let i = start + BODY_LENGTH; i < id.length; i++) {
-      const c = id.charCodeAt(i);
-      if (c >= 128 || INDEX[c] < 0) throw new EntityError("invalid secret part in ID");
+      if (digit(id, i) < 0) return "invalid secret part in ID";
     }
-  } else {
-    throw new EntityError("invalid ID length");
   }
 
   // value = (top3 * 62^4 + mid4) * 62^4 + low4
-  const top = (digit(id, start) * 62 + digit(id, start + 1)) * 62 + digit(id, start + 2);
-  const hi = top * D4 + chunk4(id, start + 3); // < 2^40
+  const top = chunk3(id, start);
+  const mid = chunk4(id, start + 3);
   const r0 = chunk4(id, start + 7);
+  if (top < 0 || mid < 0 || r0 < 0) return "invalid character in ID";
+  const hi = top * D4 + mid; // < 2^42
   const hiHigh = Math.floor(hi / LOW);
   const lo = (hi - hiHigh * LOW) * D4 + r0; // < 2^46
   const carry = Math.floor(lo / LOW);
-  const low = lo - carry * LOW; // node + sequence
-  const ts = hiHigh * D4 + carry; // value >> 22
-  if (ts > MAX_TIMESTAMP) throw new EntityError("ID value overflows 63 bits");
+  const ts = hiHigh * D4 + carry;
+  if (ts > MAX_TIMESTAMP) return "ID value overflows 63 bits";
+  decodedPrefix = prefix;
+  decoded[0] = ts;
+  decoded[1] = lo - carry * LOW;
+  return undefined;
+}
 
+function parseWith(id: string, epoch: number): Parsed {
+  const problem = decode(id);
+  if (problem !== undefined) throw new EntityError(problem);
+  const ts = decoded[0];
+  const low = decoded[1];
   const timestamp = ts + epoch;
   return {
-    prefix,
+    prefix: decodedPrefix,
     value: (BigInt(ts) << 22n) | BigInt(low),
     timestamp,
     node: low >>> 12,
     sequence: low & MAX_SEQUENCE,
-    secret,
+    secret: id.length > decodedPrefix.length + 1 + BODY_LENGTH,
     date: new Date(timestamp),
   };
 }
@@ -436,7 +464,7 @@ export class Entity {
   secret(prefix: string): string {
     checkPrefix(prefix);
     this.#advance();
-    return prefix + "_" + encodeParts(this.#last, this.#low + this.#sequence) + random62(SECRET_LENGTH);
+    return prefix + "_" + encodeParts(this.#last, this.#low + this.#sequence) + randomSecret();
   }
 
   /** Decode an ID using this generator's epoch. */
@@ -448,7 +476,7 @@ export class Entity {
   isValid<P extends string = never>(id: unknown, prefix: Explicit<P>): id is Id<P>;
   isValid(id: unknown, prefix?: string): boolean;
   isValid(id: unknown, prefix?: string): boolean {
-    return validWith(id, prefix, this.epoch);
+    return validWith(id, prefix);
   }
 
   /** Like {@link firstIdAt}, using this generator's epoch. */
@@ -461,15 +489,8 @@ export class Entity {
   }
 }
 
-function validWith(id: unknown, prefix: string | undefined, epoch: number): boolean {
-  let parsed: Parsed;
-  try {
-    parsed = parseWith(id, epoch);
-  } catch (err) {
-    if (err instanceof EntityError) return false;
-    throw err;
-  }
-  return prefix === undefined || parsed.prefix === prefix;
+function validWith(id: unknown, prefix: string | undefined): boolean {
+  return decode(id) === undefined && (prefix === undefined || decodedPrefix === prefix);
 }
 
 // --------------------------------------------------------------------------- //
@@ -515,7 +536,7 @@ export function parse(id: string): Parsed {
 export function isValid<P extends string = never>(id: unknown, prefix: Explicit<P>): id is Id<P>;
 export function isValid(id: unknown, prefix?: string): boolean;
 export function isValid(id: unknown, prefix?: string): boolean {
-  return validWith(id, prefix, DEFAULT_EPOCH);
+  return validWith(id, prefix);
 }
 
 /**

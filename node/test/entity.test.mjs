@@ -544,3 +544,47 @@ test("ALPHABET is in ASCII order", () => {
 test("toString", () => {
   assert.equal(String(new Entity({ node: 5, epoch: 0 })), "Entity(node=5, epoch=0)");
 });
+
+// A slow, obvious parser, to check the fast one against.
+function referenceParse(id) {
+  const m = /^(.*)_([0-9A-Za-z]{11})([0-9A-Za-z]{22})?$/s.exec(id);
+  if (!m || m[1].length > 32 || !/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(m[1])) return null;
+  let value = 0n;
+  for (const c of m[2]) value = value * 62n + BigInt(ALPHABET.indexOf(c));
+  if (value > MAX_VALUE) return null;
+  const timestamp = Number(value >> 22n) + DEFAULT_EPOCH;
+  return {
+    prefix: m[1],
+    value,
+    timestamp,
+    node: Number((value >> 12n) & 1023n),
+    sequence: Number(value & 4095n),
+    secret: m[3] !== undefined,
+    date: new Date(timestamp),
+  };
+}
+
+test("parse and isValid agree with a simple reference on damaged IDs", () => {
+  let state = 1;
+  const rand = (n) => (state = (state * 48271) % 2147483647) % n; // repeatable
+  const chars = ALPHABET + "_-!\u00e9\n ";
+  const prefixes = ["a", "user", "api_key", "a".repeat(32)];
+  let rejected = 0;
+  for (let i = 0; i < 20_000; i++) {
+    // 0-B as the first digit straddles the largest value, "AzL8n0Y58m7".
+    let id = `${prefixes[rand(4)]}_${ALPHABET[rand(12)]}`;
+    for (let n = rand(2) ? 10 : 32; n > 0; n--) id += ALPHABET[rand(62)];
+    for (let edits = rand(3); edits > 0; edits--) {
+      const at = rand(id.length);
+      id = id.slice(0, at) + (rand(3) ? chars[rand(chars.length)] : "") + id.slice(at + rand(2));
+    }
+    const expected = referenceParse(id);
+    assert.equal(entityid.isValid(id), expected !== null, JSON.stringify(id));
+    if (expected) assert.deepEqual(entityid.parse(id), expected);
+    else {
+      rejected++;
+      assert.throws(() => entityid.parse(id), isEntityError);
+    }
+  }
+  assert.ok(rejected > 4_000 && rejected < 16_000, `${rejected} rejected`);
+});
