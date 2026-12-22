@@ -269,7 +269,7 @@ func isValid(id string, epoch int64, prefix []string) bool {
 func Parse(id string) (Parsed, error) { return parse(id, DefaultEpoch) }
 
 // IsValid reports whether id is a well-formed Entity ID. If a prefix is given,
-// the ID must also have exactly that prefix.
+// the ID must also have exactly that prefix. Only the first prefix is used.
 func IsValid(id string, prefix ...string) bool { return isValid(id, DefaultEpoch, prefix) }
 
 func firstIDAt(t time.Time, epoch int64) (int64, error) {

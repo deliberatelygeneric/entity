@@ -22,6 +22,7 @@ Runs on Java 11+, with no runtime dependencies.
 import io.github.deliberatelygeneric.entity.Entities;
 import io.github.deliberatelygeneric.entity.Entity;   // a wildcard would clash with JPA's @Entity
 import io.github.deliberatelygeneric.entity.Parsed;
+import java.time.Instant;
 
 // Static helpers backed by a lazily created default generator
 String id  = Entities.generate("user");      // "user_0JEZkG9znAe"
@@ -50,8 +51,9 @@ source is a SplitMix64 stream seeded once per generator from `SecureRandom`, so 
 nanoseconds. Pass `sequenceStart(...)` only to make tests reproducible (`null` restores the default;
 only the low 12 bits are used).
 
-`Entity` instance methods (`nextId`, `generate`, `secret`, `parse`, `isValid`) mirror the static
-`Entities` helpers; `parse` on an instance uses that instance's epoch.
+`Entity` instance methods (`nextId`, `generate`, `secret`, `parse`, `isValid`,
+`firstIdAt`) mirror the static `Entities` helpers; `parse` and `firstIdAt` on an instance use that
+instance's epoch.
 
 All failures throw `EntityException` (an `IllegalArgumentException`) with a `code()` of
 `INVALID_PREFIX`, `INVALID_ID`, `INVALID_NODE`, `INVALID_EPOCH`, `CLOCK_BEFORE_EPOCH` or

@@ -81,6 +81,7 @@ public static class EntityId
     public static long FirstIdAt(long unixMilliseconds) => Codec.FirstIdAt(unixMilliseconds, DefaultEpoch);
 
     /// <summary>As <see cref="FirstIdAt(long)"/>, with the time floored to the millisecond.</summary>
+    /// <remarks>A <see cref="DateTime"/> converts implicitly, and one of unspecified kind counts as local time.</remarks>
     /// <exception cref="EntityException">The default epoch can't represent the time.</exception>
     public static long FirstIdAt(DateTimeOffset when) => FirstIdAt(when.ToUnixTimeMilliseconds());
 }

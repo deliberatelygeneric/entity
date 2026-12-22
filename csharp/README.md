@@ -41,6 +41,10 @@ ids.Generate("user");                       // "user_09lnvBHUqFE"
   error on first use. See [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
 - Failures throw `EntityException` (an `ArgumentException`) with a `Code`. Messages never contain the ID being parsed.
 - `IsValid` accepts normal and secret IDs. Check `IsSecret` where only one kind is allowed.
+- `FirstIdAt` takes a `DateTimeOffset`. A `DateTime` converts implicitly, and .NET treats one of unspecified kind as
+  local time, so set its kind to UTC first.
+- In a class with a property named `EntityId`, the property hides this class. Add an alias at the top of the file:
+  `using Ids = DeliberatelyGeneric.EntityId;`.
 - Send IDs to browsers as text: JavaScript rounds a 63-bit JSON number.
 - Thread-safe, no dependencies, works with Native AOT and trimming. Needs .NET 10 or newer.
 
