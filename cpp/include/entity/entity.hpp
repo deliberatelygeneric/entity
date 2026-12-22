@@ -114,7 +114,8 @@ struct Parsed {
   bool secret = false;
 
   friend bool operator==(const Parsed& a, const Parsed& b) noexcept {
-    return a.prefix == b.prefix && a.value == b.value && a.timestamp == b.timestamp && a.secret == b.secret;
+    return a.prefix == b.prefix && a.value == b.value && a.timestamp == b.timestamp &&
+           a.node == b.node && a.sequence == b.sequence && a.secret == b.secret;
   }
   friend bool operator!=(const Parsed& a, const Parsed& b) noexcept { return !(a == b); }
 
@@ -260,12 +261,12 @@ inline bool is_valid(std::string_view id, std::optional<std::string_view> prefix
   return !prefix || v.prefix == *prefix;
 }
 
-/// Quotes a value for an error message, without control characters that could forge log lines.
+/// Quotes a value for an error message, as printable ASCII, so it can't forge log lines.
 inline std::string quote(std::string_view value) {
   std::string out("\"");
   for (const char c : value) {
     const auto byte = static_cast<unsigned char>(c);
-    out += byte < 0x20 || byte == 0x7F ? '?' : c;
+    out += byte < 0x20 || byte >= 0x7F ? '?' : c;
   }
   return out += '"';
 }

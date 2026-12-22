@@ -571,14 +571,17 @@ TEST(parsed_equality) {
   CHECK(entity::parse("user_00000000001") == entity::parse("user_00000000001"));
   CHECK(entity::parse("user_00000000001") != entity::parse("user_00000000002"));
   CHECK(entity::parse("user_00000000001") != entity::parse("org_00000000001"));
+  entity::Parsed other = entity::parse("user_00000000001");
+  other.node = 5;
+  CHECK(other != entity::parse("user_00000000001"));
 }
 
 TEST(messages_have_no_control_characters) {
   try {
-    entity::encode("user\nFAKE LOG LINE", 1);
+    entity::encode("user\nFAKE\xC2\x9BLOG LINE", 1);
     CHECK(false);
   } catch (const Error& e) {
-    CHECK_EQ(std::string(e.what()), std::string("invalid prefix: \"user?FAKE LOG LINE\""));
+    CHECK_EQ(std::string(e.what()), std::string("invalid prefix: \"user?FAKE??LOG LINE\""));
   }
 }
 
