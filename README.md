@@ -161,8 +161,12 @@ So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
 > start in each worker after a fork. A node set with `ENTITY_NODE_ID` is shared by
 > every worker, so either leave it unset or create a generator in each worker with
 > its own `node`. The other languages don't detect a fork: there, create the
-> generator after forking. The same goes for processes restored from a memory
-> snapshot, in every language.
+> generator after forking.
+>
+> **Restoring many processes from one memory snapshot** (CRIU, CRaC, SnapStart)?
+> Create the generator after the restore, in every language. That alone may not be
+> enough: the runtime's own random generator is part of the snapshot too, so check
+> that your platform reseeds it before you make secret IDs.
 
 ## Can someone guess an ID?
 
@@ -515,7 +519,7 @@ function deleteUser(id: Id<"user">) { /* ... */ }
 const id: Id<"user"> = generate("user");
 deleteUser(id);                                  // fine
 deleteUser(generate("order"));                   // compile error
-if (isValid(input, "user")) deleteUser(input);   // checked, so also fine
+if (isValid<"user">(input, "user")) deleteUser(input);   // checked, so also fine
 ```
 
 ESM and CommonJS, with types. Node 20+ and modern browsers. Values are

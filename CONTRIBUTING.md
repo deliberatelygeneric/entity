@@ -342,7 +342,7 @@ return (last << 22) | (node << 12) | sequence
   forked child SHOULD re-draw a random node and re-seed `start()`, so workers
   don't inherit identical generators. Nodes set explicitly stay as they are.
 - **Copied memory.** Random bytes for secrets MUST NOT be fetched ahead and kept
-  for later IDs: processes restored from one snapshot would share them. A
+  for later IDs: processes started from one snapshot would share them. A
   generator SHOULD NOT be copyable where the language makes that easy.
 - **Never blocks.** On sequence overflow, or if the wall clock moves backwards,
   the generator borrows the next millisecond instead of sleeping. Under

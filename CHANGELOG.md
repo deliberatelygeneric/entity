@@ -24,7 +24,8 @@ Versioning rules for Entity:
 - `first_id_at` (`firstIdAt`, `FirstIDAt`, `FirstIdAt`) in every language: the
   smallest ID a time can have, for querying by creation time on the primary key.
 - TypeScript: opt-in `Id<"user">` types, so the compiler catches an order ID
-  passed as a user ID.
+  passed as a user ID. Ordinary calls compile as before, but a test double typed
+  as `typeof generate`, or as part of `Entity`, may now need a cast.
 - Python and Node: `EntityError` has a `code`.
 - C++: `Parsed` can be compared with `==` and `!=`.
 - Java: the jar contains the license.
@@ -34,8 +35,9 @@ Versioning rules for Entity:
 - A malformed ID could appear in the error message, and so in logs, when the
   part before its last underscore wasn't a valid prefix (Python, Node, Go, Rust).
 - Node: secret IDs always use freshly fetched random bytes. Bytes used to be
-  fetched 4 KB at a time, so processes restored from one memory snapshot could
-  hand out identical secrets. `secret()` is slower as a result, at roughly half
+  fetched 4 KB at a time, so processes started from one Node startup snapshot
+  could hand out identical secrets. Restoring a whole process from memory can
+  still repeat the runtime's own random state; see the README. `secret()` is slower as a result, at roughly half
   a million a second.
 - Java and C++: control characters no longer reach error messages.
 
@@ -48,7 +50,7 @@ Versioning rules for Entity:
   `Entities` class.
 - Go: a bad `ENTITY_NODE_ID` is no longer remembered for the life of the process.
 - Go and Java: an extreme custom clock can't produce an ID after an exhausted error.
-- Go, Rust and Node: epochs too large to add a timestamp to are rejected.
+- Go, Rust, Java and Node: epochs too large to add a timestamp to are rejected.
 - C++: the header compiles after `<windows.h>`.
 - Python: a fork while the default generator was being created could hang the
   child. Copying or pickling a generator, which would repeat its IDs, is an error.
