@@ -67,8 +67,18 @@ final class Codec {
     if (prefix == null || !isValidPrefix(prefix, 0, prefix.length())) {
       throw new EntityException(
           EntityException.Code.INVALID_PREFIX,
-          "invalid prefix: " + (prefix == null ? "null" : '"' + prefix + '"'));
+          "invalid prefix: " + (prefix == null ? "null" : quote(prefix)));
     }
+  }
+
+  /** Quotes a value for an error message, without control characters that could forge log lines. */
+  static String quote(String value) {
+    StringBuilder b = new StringBuilder(value.length() + 2).append('"');
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      b.append(Character.isISOControl(c) ? '?' : c);
+    }
+    return b.append('"').toString();
   }
 
   /** Writes {@code prefix + "_"} into a fresh buffer of {@code total} bytes. */

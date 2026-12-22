@@ -138,7 +138,7 @@ public final class Entity {
     if (!ok || value > MAX_NODE) {
       throw new EntityException(
           EntityException.Code.INVALID_NODE,
-          NODE_ENV + " must be an integer 0-" + MAX_NODE + ", got \"" + raw + '"');
+          NODE_ENV + " must be an integer 0-" + MAX_NODE + ", got " + Codec.quote(raw));
     }
     return value;
   }
@@ -166,18 +166,25 @@ public final class Entity {
         throw new EntityException(
             EntityException.Code.CLOCK_BEFORE_EPOCH, "clock is before the epoch");
       }
-      long now = ms - epoch;
-      if (now > last) {
-        last = now;
-        sequence = nextStart();
-      } else if (++sequence > Codec.MAX_SEQUENCE) {
-        last++;
-        sequence = 0;
+      long timestamp = ms - epoch;
+      long next;
+      if (timestamp > last) {
+        next = nextStart();
+      } else {
+        timestamp = last;
+        next = sequence + 1;
+        if (next > Codec.MAX_SEQUENCE) {
+          timestamp++;
+          next = 0;
+        }
       }
-      if (last > Codec.MAX_TIMESTAMP) {
+      // Checked before saving, so a failed call leaves the state as it was.
+      if (timestamp > Codec.MAX_TIMESTAMP) {
         throw new EntityException(
             EntityException.Code.EXHAUSTED, "timestamp space exhausted for this epoch");
       }
+      last = timestamp;
+      sequence = next;
       return (last << (Codec.NODE_BITS + Codec.SEQUENCE_BITS)) | nodeBits | sequence;
     }
   }

@@ -345,6 +345,21 @@ class EntityTest {
   }
 
   @Test
+  void extremeClockStaysExhausted() {
+    Entity g = Entity.builder().node(0).epoch(0).clock(() -> Long.MAX_VALUE).build();
+    for (int i = 0; i < 5000; i++) {
+      assertEquals(EntityException.Code.EXHAUSTED, code(g::nextId));
+    }
+  }
+
+  @Test
+  void messagesHaveNoControlCharacters() {
+    EntityException e =
+        assertThrows(EntityException.class, () -> Entities.encode("user\nFAKE LOG LINE", 1));
+    assertEquals("invalid prefix: \"user?FAKE LOG LINE\"", e.getMessage());
+  }
+
+  @Test
   void clockBeforeEpoch() {
     Entity g = Entity.builder().node(0).clock(fixed(DEFAULT_EPOCH - 1)).build();
     assertEquals(EntityException.Code.CLOCK_BEFORE_EPOCH, code(g::nextId));
