@@ -153,7 +153,7 @@ finished with **Actions → Release → Run workflow**.
 
 NuGet and RubyGems trust this repository's `release.yml` through trusted
 publishing. Their jobs need two repository variables, and are skipped without
-them: `NUGET_USER`, the nuget.org username that owns the policy, and
+them: `NUGET_USER`, the nuget.org username (not organization) that made the policy, and
 `RUBYGEMS_OWNER_ID`, the RubyGems account ID.
 
 A major version also needs the Go module path to end in `/vN`. The bump refuses to
