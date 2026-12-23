@@ -10,8 +10,8 @@ public sealed class EntityGeneratorOptions
     /// <summary>The node, 0-1023. Defaults to <c>ENTITY_NODE_ID</c>, else a random value.</summary>
     public int? Node { get; init; }
 
-    /// <summary>Custom epoch in Unix milliseconds. Defaults to <see cref="EntityId.DefaultEpoch"/>.</summary>
-    public long Epoch { get; init; } = EntityId.DefaultEpoch;
+    /// <summary>Custom epoch in Unix milliseconds. Defaults to <see cref="Entities.DefaultEpoch"/>.</summary>
+    public long Epoch { get; init; } = Entities.DefaultEpoch;
 
     /// <summary>Returns the current Unix time in milliseconds. Defaults to the system clock.</summary>
     public Func<long>? Clock { get; init; }
@@ -159,16 +159,16 @@ public sealed class EntityGenerator
     /// <summary>Decodes an ID using this generator's epoch, without throwing.</summary>
     public bool TryParse(string? id, [NotNullWhen(true)] out ParsedId? parsed) => Codec.TryParse(id, Epoch, out parsed);
 
-    /// <inheritdoc cref="EntityId.IsValid"/>
+    /// <inheritdoc cref="Entities.IsValid"/>
 #pragma warning disable CA1822 // mirrors Parse, which needs the instance
     public bool IsValid([NotNullWhen(true)] string? id, string? prefix = null) => Codec.IsValid(id, prefix);
 #pragma warning restore CA1822
 
-    /// <summary>Like <see cref="EntityId.FirstIdAt(long)"/>, using this generator's epoch.</summary>
+    /// <summary>Like <see cref="Entities.FirstIdAt(long)"/>, using this generator's epoch.</summary>
     /// <exception cref="EntityException">This epoch can't represent the time.</exception>
     public long FirstIdAt(long unixMilliseconds) => Codec.FirstIdAt(unixMilliseconds, Epoch);
 
-    /// <summary>Like <see cref="EntityId.FirstIdAt(DateTimeOffset)"/>, using this generator's epoch.</summary>
+    /// <summary>Like <see cref="Entities.FirstIdAt(DateTimeOffset)"/>, using this generator's epoch.</summary>
     /// <exception cref="EntityException">This epoch can't represent the time.</exception>
     public long FirstIdAt(DateTimeOffset when) => Codec.FirstIdAt(when.ToUnixTimeMilliseconds(), Epoch);
 

@@ -26,8 +26,8 @@ public class VectorsTests
     public void Header_matches_constants()
     {
         Assert.Equal(1, Vectors.GetProperty("version").GetInt32());
-        Assert.Equal(EntityId.DefaultEpoch, Int(Vectors.GetProperty("epoch")));
-        Assert.Equal(EntityId.MaxValue, Int(Vectors.GetProperty("max_value")));
+        Assert.Equal(Entities.DefaultEpoch, Int(Vectors.GetProperty("epoch")));
+        Assert.Equal(Entities.MaxValue, Int(Vectors.GetProperty("max_value")));
     }
 
     [Fact]
@@ -44,13 +44,13 @@ public class VectorsTests
                 v.GetProperty("node").GetInt32(),
                 v.GetProperty("sequence").GetInt32(),
                 secret);
-            Assert.Equal(want, EntityId.Parse(id));
-            Assert.True(EntityId.TryParse(id, out var parsed));
+            Assert.Equal(want, Entities.Parse(id));
+            Assert.True(Entities.TryParse(id, out var parsed));
             Assert.Equal(want, parsed);
-            Assert.True(EntityId.IsValid(id));
-            Assert.True(EntityId.IsValid(id, prefix));
-            Assert.False(EntityId.IsValid(id, "other"));
-            if (!secret) Assert.Equal(id, EntityId.Encode(prefix, want.Value));
+            Assert.True(Entities.IsValid(id));
+            Assert.True(Entities.IsValid(id, prefix));
+            Assert.False(Entities.IsValid(id, "other"));
+            if (!secret) Assert.Equal(id, Entities.Encode(prefix, want.Value));
         }
     }
 
@@ -60,12 +60,12 @@ public class VectorsTests
         foreach (var v in List("invalid"))
         {
             string id = v.GetString()!;
-            var e = Assert.Throws<EntityException>(() => EntityId.Parse(id));
+            var e = Assert.Throws<EntityException>(() => Entities.Parse(id));
             Assert.True(e.Code is EntityErrorCode.InvalidId or EntityErrorCode.InvalidPrefix, id);
             Assert.DoesNotContain("0123456789ABCDEFGHIJ", e.ToString(), StringComparison.Ordinal);
-            Assert.False(EntityId.TryParse(id, out var parsed));
+            Assert.False(Entities.TryParse(id, out var parsed));
             Assert.Null(parsed);
-            Assert.False(EntityId.IsValid(id));
+            Assert.False(Entities.IsValid(id));
         }
     }
 
@@ -78,7 +78,7 @@ public class VectorsTests
             string prefix = v.GetString()!;
             Assert.Equal(EntityErrorCode.InvalidPrefix, Assert.Throws<EntityException>(() => g.Generate(prefix)).Code);
             Assert.Equal(EntityErrorCode.InvalidPrefix, Assert.Throws<EntityException>(() => g.Secret(prefix)).Code);
-            Assert.Equal(EntityErrorCode.InvalidPrefix, Assert.Throws<EntityException>(() => EntityId.Encode(prefix, 1)).Code);
+            Assert.Equal(EntityErrorCode.InvalidPrefix, Assert.Throws<EntityException>(() => Entities.Encode(prefix, 1)).Code);
         }
     }
 
@@ -89,8 +89,8 @@ public class VectorsTests
         {
             long value = Int(v.GetProperty("value"));
             string id = "x_" + v.GetProperty("encoded").GetString();
-            Assert.Equal(id, EntityId.Encode("x", value));
-            Assert.Equal(value, EntityId.Parse(id).Value);
+            Assert.Equal(id, Entities.Encode("x", value));
+            Assert.Equal(value, Entities.Parse(id).Value);
         }
     }
 
@@ -99,17 +99,17 @@ public class VectorsTests
     {
         foreach (var v in List("first_ids"))
         {
-            long ms = Int(v.GetProperty("timestamp")), value = EntityId.FirstIdAt(ms);
+            long ms = Int(v.GetProperty("timestamp")), value = Entities.FirstIdAt(ms);
             Assert.Equal(Int(v.GetProperty("value")), value);
-            Assert.Equal(new ParsedId("x", value, ms, 0, 0, false), EntityId.Parse(EntityId.Encode("x", value)));
+            Assert.Equal(new ParsedId("x", value, ms, 0, 0, false), Entities.Parse(Entities.Encode("x", value)));
             var when = DateTimeOffset.FromUnixTimeMilliseconds(ms).AddTicks(9_999); // floored
-            Assert.Equal(value, EntityId.FirstIdAt(when.ToOffset(TimeSpan.FromHours(9))));
+            Assert.Equal(value, Entities.FirstIdAt(when.ToOffset(TimeSpan.FromHours(9))));
         }
         foreach (long ms in List("invalid_timestamps").Select(Int).Concat([long.MinValue, long.MaxValue]))
         {
-            Assert.Equal(EntityErrorCode.InvalidValue, Assert.Throws<EntityException>(() => EntityId.FirstIdAt(ms)).Code);
+            Assert.Equal(EntityErrorCode.InvalidValue, Assert.Throws<EntityException>(() => Entities.FirstIdAt(ms)).Code);
         }
-        Assert.Throws<EntityException>(() => EntityId.FirstIdAt(default(DateTimeOffset)));
+        Assert.Throws<EntityException>(() => Entities.FirstIdAt(default(DateTimeOffset)));
     }
 
     [Fact]

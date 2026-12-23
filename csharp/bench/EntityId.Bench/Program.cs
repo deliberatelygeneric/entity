@@ -8,7 +8,7 @@ string id = g.Generate("user"), key = g.Secret("api_key");
 Bench("NextId", N, () => g.NextId());
 Bench("Generate", N, () => g.Generate("user").Length);
 Bench("Secret", N / 4, () => g.Secret("api_key").Length);
-Bench("Encode", N, () => EntityId.Encode("user", 260387289985089536));
+Bench("Encode", N, () => Entities.Encode("user", 260387289985089536));
 Bench("Parse", N, () => g.Parse(id).Value);
 Bench("Parse(secret)", N, () => g.Parse(key).Value);
 Bench("IsValid", N, () => g.IsValid(id, "user"));

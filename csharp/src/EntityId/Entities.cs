@@ -9,7 +9,7 @@ namespace DeliberatelyGeneric;
 /// <see cref="Generate"/>, <see cref="Secret"/> and <see cref="NextId"/> share a default generator, created on
 /// first use. For a fixed node, custom epoch or test clock, create an <see cref="EntityGenerator"/>.
 /// </remarks>
-public static class EntityId
+public static class Entities
 {
     /// <summary>The base62 alphabet, in ASCII order so string order equals numeric order.</summary>
     public const string Alphabet = Codec.Alphabet;

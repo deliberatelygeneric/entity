@@ -7,7 +7,7 @@ namespace EntityIdTests;
 [Collection("sequential")] // some tests set ENTITY_NODE_ID, which is process-wide
 public class GeneratorTests
 {
-    private const long Epoch = EntityId.DefaultEpoch;
+    private const long Epoch = Entities.DefaultEpoch;
 
     private static EntityGenerator Fixed(long ms, int node = 1, Func<int>? start = null) =>
         new(new() { Node = node, Clock = () => ms, SequenceStart = start ?? (() => 0) });
@@ -34,15 +34,15 @@ public class GeneratorTests
     {
         WithEnv("abc", () =>
         {
-            Assert.Equal(EntityErrorCode.InvalidNode, CodeOf(() => EntityId.Generate("user")));
-            Assert.Equal(EntityErrorCode.InvalidNode, CodeOf(() => EntityId.NextId()));
-            Assert.True(EntityId.IsValid("user_00000000000")); // needs no generator
+            Assert.Equal(EntityErrorCode.InvalidNode, CodeOf(() => Entities.Generate("user")));
+            Assert.Equal(EntityErrorCode.InvalidNode, CodeOf(() => Entities.NextId()));
+            Assert.True(Entities.IsValid("user_00000000000")); // needs no generator
         });
         WithEnv("7", () =>
         {
-            Assert.Equal(7, EntityId.Parse(EntityId.Generate("user")).Node);
-            Assert.Equal(7, EntityId.Parse(EntityId.Secret("api_key")).Node);
-            Assert.True(EntityId.NextId() > 0);
+            Assert.Equal(7, Entities.Parse(Entities.Generate("user")).Node);
+            Assert.Equal(7, Entities.Parse(Entities.Secret("api_key")).Node);
+            Assert.True(Entities.NextId() > 0);
         });
     }
 
@@ -62,7 +62,7 @@ public class GeneratorTests
     public void Secret_characters_are_uniform()
     {
         var g = new EntityGenerator(new() { Node = 3 });
-        var counts = EntityId.Alphabet.ToDictionary(c => c, _ => 0);
+        var counts = Entities.Alphabet.ToDictionary(c => c, _ => 0);
         for (int i = 0; i < 3000; i++)
             foreach (char c in g.Secret("k")[^22..]) counts[c]++;
         double expected = 3000 * 22 / 62.0;
@@ -150,7 +150,7 @@ public class GeneratorTests
     {
         var g = new EntityGenerator(new() { Node = 1, Epoch = 1000, Clock = () => 1005, SequenceStart = () => 0 });
         long id = g.NextId();
-        Assert.Equal(1005, g.Parse(EntityId.Encode("x", id)).Timestamp);
+        Assert.Equal(1005, g.Parse(Entities.Encode("x", id)).Timestamp);
         Assert.Equal(5L << 22, g.FirstIdAt(1005));
         Assert.True(g.FirstIdAt(1005) <= id && id < g.FirstIdAt(DateTimeOffset.FromUnixTimeMilliseconds(1006)));
         Assert.Equal(EntityErrorCode.InvalidValue, CodeOf(() => g.FirstIdAt(999)));
@@ -165,7 +165,7 @@ public class GeneratorTests
         Assert.Equal(EntityErrorCode.Exhausted, CodeOf(() => Fixed(Epoch + (1L << 41)).NextId()));
         Assert.Equal(EntityErrorCode.Exhausted, CodeOf(() => Fixed(long.MaxValue).NextId()));
         var last = Fixed(Epoch + (1L << 41) - 1, node: 1023, start: () => 4095);
-        Assert.Equal(EntityId.MaxValue, last.NextId());
+        Assert.Equal(Entities.MaxValue, last.NextId());
         Assert.Equal(EntityErrorCode.Exhausted, CodeOf(() => last.NextId()));
         Assert.Equal(EntityErrorCode.Exhausted, CodeOf(() => last.NextId()));
     }
@@ -205,20 +205,20 @@ public class GeneratorTests
     [Fact]
     public void Bad_input()
     {
-        Assert.Equal(EntityErrorCode.InvalidValue, CodeOf(() => EntityId.Encode("x", -1)));
-        Assert.Equal(EntityErrorCode.InvalidPrefix, CodeOf(() => EntityId.Encode(null!, 1)));
-        Assert.Equal(EntityErrorCode.InvalidId, CodeOf(() => EntityId.Parse(null!)));
-        Assert.False(EntityId.IsValid(null));
-        Assert.False(EntityId.TryParse(null, out _));
-        Assert.Equal(EntityErrorCode.InvalidPrefix, CodeOf(() => EntityId.Encode("us\u0435r", 1))); // Cyrillic
-        Assert.False(EntityId.IsValid("user_0000000000\uff11")); // full-width digit
-        Assert.IsAssignableFrom<ArgumentException>(Assert.Throws<EntityException>(() => EntityId.Parse("x")));
+        Assert.Equal(EntityErrorCode.InvalidValue, CodeOf(() => Entities.Encode("x", -1)));
+        Assert.Equal(EntityErrorCode.InvalidPrefix, CodeOf(() => Entities.Encode(null!, 1)));
+        Assert.Equal(EntityErrorCode.InvalidId, CodeOf(() => Entities.Parse(null!)));
+        Assert.False(Entities.IsValid(null));
+        Assert.False(Entities.TryParse(null, out _));
+        Assert.Equal(EntityErrorCode.InvalidPrefix, CodeOf(() => Entities.Encode("us\u0435r", 1))); // Cyrillic
+        Assert.False(Entities.IsValid("user_0000000000\uff11")); // full-width digit
+        Assert.IsAssignableFrom<ArgumentException>(Assert.Throws<EntityException>(() => Entities.Parse("x")));
     }
 
     [Fact]
     public void Messages_have_no_control_characters()
     {
-        var e = Assert.Throws<EntityException>(() => EntityId.Encode("user\nFAKE LOG LINE", 1));
+        var e = Assert.Throws<EntityException>(() => Entities.Encode("user\nFAKE LOG LINE", 1));
         Assert.Equal("invalid prefix: \"user?FAKE LOG LINE\"", e.Message);
     }
 

@@ -455,7 +455,7 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 | Your own generator         | `Generator(opts)`      | `Entity.builder().node(7).build()` | `new EntityGenerator(new() { Node = 7 })` | `Generator.new(node: 7)` |
 
 These live in `entityid` (Python, Rust), `@deliberatelygeneric/entityid`, `entity`
-(Go, C++), `Entities` (Java) and `EntityId` (C#, Ruby).
+(Go, C++), `Entities` (Java, C#) and `EntityId` (Ruby).
 
 `parse()` returns the **prefix**, the **value** (the number), the **timestamp**
 (Unix milliseconds), the **node**, the **sequence** and whether it's a
@@ -636,13 +636,13 @@ ids.generate("order");
 ```csharp
 using DeliberatelyGeneric;
 
-string id  = EntityId.Generate("user");     // "user_0JEZkG9znAe"
-string key = EntityId.Secret("api_key");
-long   pk  = EntityId.NextId();
-string s   = EntityId.Encode("user", pk);
+string id  = Entities.Generate("user");     // "user_0JEZkG9znAe"
+string key = Entities.Secret("api_key");
+long   pk  = Entities.NextId();
+string s   = Entities.Encode("user", pk);
 
-ParsedId p = EntityId.Parse(id);            // p.Prefix, p.Value, p.Node, p.IsSecret, p.CreatedAt
-EntityId.IsValid(id, "user");               // true
+ParsedId p = Entities.Parse(id);            // p.Prefix, p.Value, p.Node, p.IsSecret, p.CreatedAt
+Entities.IsValid(id, "user");               // true
 
 var ids = new EntityGenerator(new() { Node = 7 });
 ids.Generate("order");

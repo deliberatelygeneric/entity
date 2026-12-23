@@ -22,18 +22,18 @@ builds your app gets the same source.
 ```csharp
 using DeliberatelyGeneric;
 
-string id  = EntityId.Generate("user");     // "user_0JEZkG9znAe"
-string key = EntityId.Secret("api_key");    // "api_key_0JEZkG9znAe" + 22 random characters
-long   pk  = EntityId.NextId();             // raw value for a BIGINT column
-string s   = EntityId.Encode("user", pk);   // render a stored integer
+string id  = Entities.Generate("user");     // "user_0JEZkG9znAe"
+string key = Entities.Secret("api_key");    // "api_key_0JEZkG9znAe" + 22 random characters
+long   pk  = Entities.NextId();             // raw value for a BIGINT column
+string s   = Entities.Encode("user", pk);   // render a stored integer
 
-ParsedId p = EntityId.Parse(id);            // Prefix, Value, Timestamp, Node, Sequence, IsSecret, CreatedAt
-EntityId.TryParse(input, out var parsed);   // the same, without throwing
-EntityId.IsValid(id, "user");               // true
+ParsedId p = Entities.Parse(id);            // Prefix, Value, Timestamp, Node, Sequence, IsSecret, CreatedAt
+Entities.TryParse(input, out var parsed);   // the same, without throwing
+Entities.IsValid(id, "user");               // true
 
 // Rows created in 2026: WHERE id >= @from AND id < @to
-long from = EntityId.FirstIdAt(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-long to   = EntityId.FirstIdAt(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
+long from = Entities.FirstIdAt(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+long to   = Entities.FirstIdAt(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
 ```
 
 These share a default generator, created on first use. To choose a node or a test clock, create your own and
@@ -53,8 +53,6 @@ ids.Generate("user");                       // "user_09lnvBHUqFE"
 - `IsValid` accepts normal and secret IDs. Check `IsSecret` where only one kind is allowed.
 - `FirstIdAt` takes a `DateTimeOffset`. A `DateTime` converts implicitly, and .NET treats one of unspecified kind as
   local time, so set its kind to UTC first.
-- In a class with a property named `EntityId`, the property hides this class. Add an alias at the top of the file:
-  `using Ids = DeliberatelyGeneric.EntityId;`.
 - Send IDs to browsers as text: JavaScript rounds a 63-bit JSON number.
 - Thread-safe, no dependencies, works with Native AOT and trimming. Needs .NET 10 or newer.
 
