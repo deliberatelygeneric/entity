@@ -1,5 +1,7 @@
 package io.github.deliberatelygeneric.entity;
 
+import java.time.Instant;
+
 /**
  * Static convenience API backed by a lazily created default {@link Entity} generator (default
  * epoch, node from {@code ENTITY_NODE_ID} or random).
@@ -16,28 +18,41 @@ public final class Entities {
 
   private Entities() {}
 
-  private static final class Holder {
-    static final Entity DEFAULT = new Entity();
-  }
+  private static volatile Entity generator;
 
-  /** The shared default generator, created on first use. */
+  /**
+   * The shared default generator, created on first use.
+   *
+   * @throws EntityException if {@code ENTITY_NODE_ID} is set but not an integer 0-1023
+   */
   public static Entity defaultGenerator() {
-    return Holder.DEFAULT;
+    // Not a static holder class: a bad ENTITY_NODE_ID would then surface as
+    // ExceptionInInitializerError and NoClassDefFoundError, not EntityException.
+    Entity g = generator;
+    if (g == null) {
+      synchronized (Entities.class) {
+        g = generator;
+        if (g == null) {
+          generator = g = new Entity();
+        }
+      }
+    }
+    return g;
   }
 
   /** A new ID from the default generator, e.g. {@code user_0JEZkG9znAe}. */
   public static String generate(String prefix) {
-    return Holder.DEFAULT.generate(prefix);
+    return defaultGenerator().generate(prefix);
   }
 
   /** A new secret ID from the default generator. */
   public static String secret(String prefix) {
-    return Holder.DEFAULT.secret(prefix);
+    return defaultGenerator().secret(prefix);
   }
 
   /** A new raw 63-bit integer from the default generator. */
   public static long nextId() {
-    return Holder.DEFAULT.nextId();
+    return defaultGenerator().nextId();
   }
 
   /**
@@ -66,5 +81,24 @@ public final class Entities {
   /** Whether {@code id} is well-formed and has exactly {@code prefix} ({@code null}: any). */
   public static boolean isValid(String id, String prefix) {
     return Codec.isValid(id, prefix);
+  }
+
+  /**
+   * The smallest raw integer an ID created at this Unix time in milliseconds could have. Use it to
+   * query a time range on the primary key: {@code id >= firstIdAt(start) AND id < firstIdAt(end)}.
+   *
+   * @throws EntityException if the default epoch can't represent the time
+   */
+  public static long firstIdAt(long unixMillis) {
+    return Codec.firstIdAt(unixMillis, Entity.DEFAULT_EPOCH);
+  }
+
+  /**
+   * As {@link #firstIdAt(long)}, with the time floored to the millisecond.
+   *
+   * @throws EntityException if the default epoch can't represent the time
+   */
+  public static long firstIdAt(Instant when) {
+    return Codec.firstIdAt(when, Entity.DEFAULT_EPOCH);
   }
 }

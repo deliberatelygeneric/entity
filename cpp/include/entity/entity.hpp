@@ -42,10 +42,18 @@
 #define ENTITY_HAS_GETENTROPY 0
 #endif
 
+// Keeps one default generator per process, even across shared libraries built
+// with -fvisibility=hidden: two of them would repeat IDs under one node.
+#if defined(__GNUC__) && !defined(_WIN32)
+#define ENTITY_SHARED __attribute__((visibility("default")))
+#else
+#define ENTITY_SHARED
+#endif
+
 #define ENTITY_VERSION_MAJOR 1
-#define ENTITY_VERSION_MINOR 1
+#define ENTITY_VERSION_MINOR 2
 #define ENTITY_VERSION_PATCH 0
-#define ENTITY_VERSION_STRING "1.1.0"
+#define ENTITY_VERSION_STRING "1.2.0"
 
 namespace entity {
 
@@ -67,7 +75,7 @@ inline constexpr int SEQUENCE_BITS = 12;
 inline constexpr std::int64_t MAX_TIMESTAMP = (std::int64_t{1} << TIMESTAMP_BITS) - 1;
 inline constexpr int MAX_NODE = (1 << NODE_BITS) - 1;
 inline constexpr int MAX_SEQUENCE = (1 << SEQUENCE_BITS) - 1;
-inline constexpr std::int64_t MAX_VALUE = std::numeric_limits<std::int64_t>::max();
+inline constexpr std::int64_t MAX_VALUE = (std::numeric_limits<std::int64_t>::max)();
 
 /// Largest accepted epoch: keeps `timestamp + epoch` inside int64.
 inline constexpr std::int64_t MAX_EPOCH = MAX_VALUE - MAX_TIMESTAMP;
@@ -113,11 +121,21 @@ struct Parsed {
   int sequence = 0;
   bool secret = false;
 
-  /// Creation time as a system_clock time point.
+  friend bool operator==(const Parsed& a, const Parsed& b) noexcept {
+    return a.prefix == b.prefix && a.value == b.value && a.timestamp == b.timestamp &&
+           a.node == b.node && a.sequence == b.sequence && a.secret == b.secret;
+  }
+  friend bool operator!=(const Parsed& a, const Parsed& b) noexcept { return !(a == b); }
+
+  /// Creation time as a system_clock time point. Throws Error(InvalidEpoch) if
+  /// a custom epoch puts it past the clock's range (year 2262 with libstdc++).
   std::chrono::system_clock::time_point time_point() const {
-    return std::chrono::system_clock::time_point(
-        std::chrono::duration_cast<std::chrono::system_clock::duration>(
-            std::chrono::milliseconds(timestamp)));
+    using std::chrono::milliseconds;
+    using clock = std::chrono::system_clock;
+    if (timestamp > std::chrono::duration_cast<milliseconds>((clock::duration::max)()).count()) {
+      throw Error(Error::Code::InvalidEpoch, "timestamp is out of range for system_clock");
+    }
+    return clock::time_point(std::chrono::duration_cast<clock::duration>(milliseconds(timestamp)));
   }
 };
 
@@ -228,17 +246,8 @@ inline Status parse_view(std::string_view id, View& out) noexcept {
 inline Parsed parse(std::string_view id, std::int64_t epoch) {
   View v;
   const Status s = parse_view(id, v);
-  if (s != Status::Ok) {
-    // Never echo the ID itself: a rejected secret must not leak into logs.
-    // The prefix is included once it has been validated.
-    std::string msg(status_message(s));
-    if (s != Status::NoSeparator && s != Status::BadPrefix) {
-      msg += " (prefix \"";
-      msg.append(v.prefix.data(), v.prefix.size());
-      msg += "\")";
-    }
-    throw Error(Error::Code::InvalidId, msg);
-  }
+  // Never echo any of the ID: a rejected secret must not leak into logs.
+  if (s != Status::Ok) throw Error(Error::Code::InvalidId, std::string(status_message(s)));
   Parsed p;
   p.prefix.assign(v.prefix.data(), v.prefix.size());
   p.value = v.value;
@@ -255,12 +264,19 @@ inline bool is_valid(std::string_view id, std::optional<std::string_view> prefix
   return !prefix || v.prefix == *prefix;
 }
 
+/// Quotes a value for an error message, as printable ASCII, so it can't forge log lines.
+inline std::string quote(std::string_view value) {
+  std::string out("\"");
+  for (const char c : value) {
+    const auto byte = static_cast<unsigned char>(c);
+    out += byte < 0x20 || byte >= 0x7F ? '?' : c;
+  }
+  return out += '"';
+}
+
 inline void check_prefix(std::string_view prefix) {
   if (!valid_prefix(prefix)) {
-    std::string msg("invalid prefix: \"");
-    msg.append(prefix.data(), prefix.size());
-    msg += '"';
-    throw Error(Error::Code::InvalidPrefix, msg);
+    throw Error(Error::Code::InvalidPrefix, "invalid prefix: " + quote(prefix));
   }
 }
 
@@ -277,8 +293,8 @@ inline std::string build(std::string_view prefix, std::int64_t value, std::size_
 }
 
 // Cryptographically secure randomness. Secrets use getentropy(3) where
-// available (Linux: the getrandom(2) kernel CSPRNG). Everywhere else, and for
-// the random node, std::random_device is used, one instance per thread. With
+// available (Linux: the getrandom(2) kernel CSPRNG). Everywhere else
+// std::random_device is used, one instance per thread. With
 // libstdc++ on POSIX we explicitly request "/dev/urandom" (the same kernel
 // CSPRNG) instead of the implementation-defined default. libc++ uses
 // /dev/urandom (Linux) or arc4random (Apple/BSD); MSVC uses rand_s
@@ -316,7 +332,7 @@ inline void random62(char* out, std::size_t n) {
   std::size_t i = 0;
   while (i < n) {
     // 248/256 of bytes are accepted, so n + n/8 + 4 bytes almost always suffice.
-    const std::size_t want = std::min(sizeof(buf), (n - i) + (n - i) / 8 + 4);
+    const std::size_t want = (std::min)(sizeof(buf), (n - i) + (n - i) / 8 + 4);
     random_bytes(buf, want);
     for (std::size_t k = 0; k < want && i < n; ++k) {
       if (buf[k] < 248) out[i++] = ALPHABET[buf[k] % 62];  // 248 = 62 * 4
@@ -342,7 +358,7 @@ inline std::uint64_t random_seed() {
   return seed;
 }
 
-inline int random_node() { return static_cast<int>(random_source()() & static_cast<unsigned>(MAX_NODE)); }
+inline int random_node() { return static_cast<int>(random_seed() & static_cast<std::uint64_t>(MAX_NODE)); }
 
 /// Reads ENTITY_NODE_ID. Unset or empty: nullopt. Otherwise 1-4 ASCII digits <= 1023, or throws.
 inline std::optional<int> node_from_env() {
@@ -363,10 +379,7 @@ inline std::optional<int> node_from_env() {
     else value = value * 10 + (s[i] - '0');
   }
   if (!ok || value > MAX_NODE) {
-    std::string msg("ENTITY_NODE_ID must be an integer 0-1023, got \"");
-    msg.append(s.data(), s.size());
-    msg += '"';
-    throw Error(Error::Code::InvalidNode, msg);
+    throw Error(Error::Code::InvalidNode, "ENTITY_NODE_ID must be an integer 0-1023, got " + quote(s));
   }
   return value;
 }
@@ -374,6 +387,17 @@ inline std::optional<int> node_from_env() {
 inline std::int64_t system_clock_ms() {
   using namespace std::chrono;
   return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+inline std::int64_t first_id_at(std::int64_t unix_ms, std::int64_t epoch) {
+  if (unix_ms < epoch || unix_ms - epoch > MAX_TIMESTAMP) {  // epoch >= 0, so no overflow
+    throw Error(Error::Code::InvalidId, "time out of range for this epoch: " + std::to_string(unix_ms));
+  }
+  return (unix_ms - epoch) << (NODE_BITS + SEQUENCE_BITS);
+}
+
+inline std::int64_t to_unix_ms(std::chrono::system_clock::time_point when) {
+  return std::chrono::floor<std::chrono::milliseconds>(when.time_since_epoch()).count();
 }
 
 }  // namespace detail
@@ -392,6 +416,16 @@ inline std::string encode(std::string_view prefix, std::int64_t value) {
     throw Error(Error::Code::InvalidId, "value out of range: " + std::to_string(value));
   }
   return detail::build(prefix, value);
+}
+
+/// The smallest raw integer an ID created at `unix_ms` could have, for querying a
+/// time range on the primary key: id >= first_id_at(start) AND id < first_id_at(end).
+/// Throws Error(InvalidId) for a time the default epoch can't represent.
+inline std::int64_t first_id_at(std::int64_t unix_ms) { return detail::first_id_at(unix_ms, DEFAULT_EPOCH); }
+
+/// As above, for a system_clock time point (floored to the millisecond).
+inline std::int64_t first_id_at(std::chrono::system_clock::time_point when) {
+  return first_id_at(detail::to_unix_ms(when));
 }
 
 /// Decode an ID using the default epoch. Throws Error(InvalidId) if malformed.
@@ -499,6 +533,12 @@ class Generator {
     return detail::is_valid(id, prefix);
   }
 
+  /// Like entity::first_id_at, using this generator's epoch.
+  std::int64_t first_id_at(std::int64_t unix_ms) const { return detail::first_id_at(unix_ms, epoch_); }
+  std::int64_t first_id_at(std::chrono::system_clock::time_point when) const {
+    return first_id_at(detail::to_unix_ms(when));
+  }
+
   int node() const noexcept { return node_; }
   std::int64_t epoch() const noexcept { return epoch_; }
 
@@ -521,7 +561,7 @@ class Generator {
 /// The lazily created process-wide generator (default epoch, node from
 /// $ENTITY_NODE_ID or random). Throws Error(InvalidNode) on a bad
 /// ENTITY_NODE_ID; construction is retried on the next call.
-inline Generator& default_generator() {
+ENTITY_SHARED inline Generator& default_generator() {
   static Generator instance;
   return instance;
 }

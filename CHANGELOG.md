@@ -17,10 +17,60 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+### Added
+
+- **C#** (.NET 10+) and **Ruby** (3.3+) implementations. They aren't on NuGet or
+  RubyGems yet; their READMEs show how to install them from GitHub.
+- `first_id_at` (`firstIdAt`, `FirstIDAt`, `FirstIdAt`) in every language: the
+  smallest ID a time can have, for querying by creation time on the primary key.
+- TypeScript: opt-in `Id<"user">` types, so the compiler catches an order ID
+  passed as a user ID. Ordinary calls compile as before, but a test double typed
+  as `typeof generate`, or as part of `Entity`, may now need a cast.
+- Python and Node: `EntityError` has a `code`.
+- C++: `Parsed` can be compared with `==` and `!=`.
+- Java: the jar contains the license. C++: so does the CMake install.
+
+### Security
+
+- A malformed ID could appear in the error message, and so in logs, when the
+  part before its last underscore wasn't a valid prefix (Python, Node, Go, Rust).
+- Node: secret IDs always use freshly fetched random bytes. Bytes used to be
+  fetched 4 KB at a time, so processes started from one Node startup snapshot
+  could hand out identical secrets. Restoring a whole process from memory can
+  still repeat the runtime's own random state; see the README. `secret()` is
+  slower as a result, at roughly half a million a second.
+- Java and C++: control characters no longer reach error messages.
+- C++: `parse` errors no longer repeat the prefix of the rejected ID.
+
+### Fixed
+
+- Node: loading the package with both `import` and `require` in one process
+  created two default generators, which repeated IDs when `ENTITY_NODE_ID` was set.
+- Node: a bigint or symbol as a prefix throws `EntityError`, not `TypeError`.
+- Java: a bad `ENTITY_NODE_ID` throws `EntityException` instead of breaking the
+  `Entities` class.
+- Go: a bad `ENTITY_NODE_ID` is no longer remembered for the life of the process.
+- Go and Java: an extreme custom clock can't produce an ID after an exhausted error.
+- Go, Rust, Java and Node: epochs too large to add a timestamp to are rejected.
+- C++: the header compiles after `<windows.h>`. Shared libraries built with
+  hidden visibility share one default generator, where each used to have its own
+  and repeated IDs when `ENTITY_NODE_ID` was set. Creating a generator no longer
+  keeps `/dev/urandom` open, and `time_point()` reports a time it can't hold.
+- Python: a fork while the default generator was being created could hang the
+  child. Copying or pickling a generator, which would repeat its IDs, is an error.
+  Custom clocks may return fractions. A bad `clock` or `sequence_start` is an
+  `EntityError`, not a `TypeError`.
+- `ENTITY_VERSION_STRING` in C++ is kept in step with the package version.
+
 ### Changed
 
-- npm: the package is published as `@deliberatelygeneric/entityid`, because
-  npm doesn't allow the unscoped name `entityid`.
+- Python: `generate` takes about 45% less time, `encode` and `secret` 55%, `parse`
+  30% (50% for a secret ID) and `is_valid` 75%.
+- Node: `isValid` is about twice as fast for a valid ID and 40 times for a
+  malformed one.
+- Rust: `is_valid` no longer allocates for a valid ID.
 
 ## [1.1.0] - 2026-12-20
 
@@ -45,6 +95,8 @@ Versioning rules for Entity:
 - IDs generated with the default settings now have a random sequence number in
   the first ID of each millisecond. Code that relied on it being 0 should pass
   a `sequence_start` that returns 0.
+- npm: the package is published as `@deliberatelygeneric/entityid`, because
+  npm doesn't allow the unscoped name `entityid`.
 
 ## [1.0.0] - 2026-12-20
 
@@ -62,6 +114,7 @@ Versioning rules for Entity:
   (`github.com/deliberatelygeneric/entity/go`), Rust (`entityid`), header-only
   C++17 (`entity::entity`) and Java 11+ (`io.github.deliberatelygeneric:entityid`).
 
-[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/deliberatelygeneric/entity/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/deliberatelygeneric/entity/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/deliberatelygeneric/entity/releases/tag/v1.0.0

@@ -1,0 +1,46 @@
+module EntityId
+  VERSION: String
+  ALPHABET: String
+  DEFAULT_EPOCH: Integer
+  MAX_VALUE: Integer
+  MAX_NODE: Integer
+
+  type code = :invalid_prefix | :invalid_id | :invalid_value | :invalid_node | :invalid_epoch | :clock_before_epoch | :exhausted
+
+  class Error < ArgumentError
+    attr_reader code: code
+    def initialize: (?String? message, ?code: code) -> void
+  end
+
+  class Parsed < Data
+    def self.new: (prefix: String, value: Integer, timestamp: Integer, node: Integer, sequence: Integer, secret: bool) -> Parsed
+    attr_reader prefix: String
+    attr_reader value: Integer
+    attr_reader timestamp: Integer
+    attr_reader node: Integer
+    attr_reader sequence: Integer
+    attr_reader secret: bool
+    def secret?: () -> bool
+    def time: () -> Time
+  end
+
+  class Generator
+    attr_reader epoch: Integer
+    def initialize: (?node: Integer?, ?epoch: Integer, ?clock: (^() -> Numeric)?, ?sequence_start: (^() -> Numeric)?) -> void
+    def node: () -> Integer
+    def next_id: () -> Integer
+    def generate: (String prefix) -> String
+    def secret: (String prefix) -> String
+    def parse: (String id) -> Parsed
+    def valid?: (untyped id, ?String? prefix) -> bool
+    def first_id_at: (Time | Integer time) -> Integer
+  end
+
+  def self.generate: (String prefix) -> String
+  def self.secret: (String prefix) -> String
+  def self.next_id: () -> Integer
+  def self.encode: (String prefix, Integer value) -> String
+  def self.parse: (String id) -> Parsed
+  def self.valid?: (untyped id, ?String? prefix) -> bool
+  def self.first_id_at: (Time | Integer time) -> Integer
+end

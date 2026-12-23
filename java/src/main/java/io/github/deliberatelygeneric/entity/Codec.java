@@ -3,6 +3,7 @@ package io.github.deliberatelygeneric.entity;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 
 import java.security.SecureRandom;
+import java.time.Instant;
 
 /** Allocation-light, regex-free encoding and validation shared by the public API. */
 final class Codec {
@@ -66,8 +67,18 @@ final class Codec {
     if (prefix == null || !isValidPrefix(prefix, 0, prefix.length())) {
       throw new EntityException(
           EntityException.Code.INVALID_PREFIX,
-          "invalid prefix: " + (prefix == null ? "null" : '"' + prefix + '"'));
+          "invalid prefix: " + (prefix == null ? "null" : quote(prefix)));
     }
+  }
+
+  /** Quotes a value for an error message, without control characters that could forge log lines. */
+  static String quote(String value) {
+    StringBuilder b = new StringBuilder(value.length() + 2).append('"');
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      b.append(Character.isISOControl(c) ? '?' : c);
+    }
+    return b.append('"').toString();
   }
 
   /** Writes {@code prefix + "_"} into a fresh buffer of {@code total} bytes. */
@@ -227,6 +238,24 @@ final class Codec {
       throw invalid("value out of range: " + value);
     }
     return format(prefix, value);
+  }
+
+  static long firstIdAt(long unixMillis, long epoch) {
+    // epoch is never negative, so the subtraction can't overflow.
+    if (unixMillis < epoch || unixMillis - epoch > MAX_TIMESTAMP) {
+      throw invalid("time out of range for this epoch: " + unixMillis);
+    }
+    return (unixMillis - epoch) << (NODE_BITS + SEQUENCE_BITS);
+  }
+
+  static long firstIdAt(Instant when, long epoch) {
+    long ms;
+    try {
+      ms = when.toEpochMilli();
+    } catch (ArithmeticException e) {
+      throw invalid("time out of range for this epoch: " + when);
+    }
+    return firstIdAt(ms, epoch);
   }
 
   private static EntityException invalid(String message) {

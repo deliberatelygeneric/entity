@@ -1,6 +1,6 @@
 [package]
 name = "entityid"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.70"
 license = "Apache-2.0"
@@ -11,7 +11,7 @@ documentation = "https://docs.rs/entityid"
 readme = "README.md"
 keywords = ["id", "uuid", "identifier", "unique", "base62"]
 categories = ["data-structures", "encoding"]
-include = ["src/**", "tests/**", "examples/**", "Cargo.toml", "README.md", "LICENSE*"]
+include = ["src/**", "tests/env.rs", "tests/generator.rs", "examples/**", "Cargo.toml", "README.md", "LICENSE*"]
 
 [lib]
 name = "entityid"

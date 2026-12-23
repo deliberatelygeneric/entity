@@ -118,6 +118,9 @@ pub const SECRET_LENGTH: usize = 22;
 /// Maximum prefix length.
 pub const MAX_PREFIX_LENGTH: usize = 32;
 
+/// The largest accepted epoch: keeps `epoch + timestamp` inside an `i64`.
+const MAX_EPOCH: i64 = MAX_VALUE - MAX_TIMESTAMP;
+
 const TIMESTAMP_BITS: u32 = 41;
 const NODE_BITS: u32 = 10;
 const SEQUENCE_BITS: u32 = 12;
@@ -148,14 +151,18 @@ const INDEX: [u8; 256] = {
 #[non_exhaustive]
 pub enum Error {
     /// The prefix is empty, too long, or not `[a-z][a-z0-9]*(_[a-z0-9]+)*`.
+    /// Holds the prefix given to `generate`, `secret` or [`encode`]. From
+    /// [`parse`] it holds `"<redacted>"`, because the text before the last
+    /// underscore of a malformed ID can contain a secret.
     InvalidPrefix(String),
     /// The string is not a well-formed Entity ID. Holds the reason.
     InvalidId(&'static str),
-    /// [`encode`] was given a negative value.
+    /// [`encode`] was given a negative value, or [`first_id_at`] a time its
+    /// epoch can't represent. Holds that input.
     InvalidValue(i64),
     /// The node ID is outside `0..=1023` (from the builder or `ENTITY_NODE_ID`).
     InvalidNode(String),
-    /// The epoch is negative.
+    /// The epoch is negative or above `2^63 - 2^41`.
     InvalidEpoch(i64),
     /// The clock reports a time before the generator's epoch.
     ClockBeforeEpoch,
@@ -171,9 +178,9 @@ impl fmt::Display for Error {
                 "invalid prefix {p:?}: expected 1-{MAX_PREFIX_LENGTH} characters matching [a-z][a-z0-9]*(_[a-z0-9]+)*"
             ),
             Error::InvalidId(reason) => write!(f, "invalid ID: {reason}"),
-            Error::InvalidValue(v) => write!(f, "value out of range: {v} (must be 0-{MAX_VALUE})"),
+            Error::InvalidValue(v) => write!(f, "value out of range: {v}"),
             Error::InvalidNode(n) => write!(f, "node must be an integer 0-{MAX_NODE}, got {n:?}"),
-            Error::InvalidEpoch(e) => write!(f, "epoch must be a non-negative integer, got {e}"),
+            Error::InvalidEpoch(e) => write!(f, "epoch must be 0-{MAX_EPOCH}, got {e}"),
             Error::ClockBeforeEpoch => f.write_str("clock is before the epoch"),
             Error::Exhausted => f.write_str("timestamp space exhausted for this epoch"),
         }
@@ -328,14 +335,18 @@ fn build_id(prefix: &str, value: i64, secret: Option<&[u8; SECRET_LENGTH]>) -> S
     s
 }
 
-fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
+/// Checks an ID and returns its prefix, value and whether it is a secret.
+fn decode(id: &str) -> Result<(&str, i64, bool), Error> {
     let bytes = id.as_bytes();
     let sep = bytes
         .iter()
         .rposition(|&b| b == b'_')
         .ok_or(Error::InvalidId("missing prefix separator"))?;
     let (prefix, body) = (&id[..sep], &bytes[sep + 1..]);
-    check_prefix(prefix)?;
+    if !valid_prefix(prefix.as_bytes()) {
+        // Not echoed: with stray text after a secret ID, this holds the secret.
+        return Err(Error::InvalidPrefix("<redacted>".to_owned()));
+    }
     let secret = match body.len() {
         BODY_LENGTH => false,
         n if n == BODY_LENGTH + SECRET_LENGTH => {
@@ -351,7 +362,11 @@ fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
         }
         _ => return Err(Error::InvalidId("body must be 11 or 33 characters")),
     };
-    let value = decode62(&body[..BODY_LENGTH])?;
+    Ok((prefix, decode62(&body[..BODY_LENGTH])?, secret))
+}
+
+fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
+    let (prefix, value, secret) = decode(id)?;
     Ok(Parsed {
         prefix: prefix.to_owned(),
         value,
@@ -415,6 +430,31 @@ pub fn encode(prefix: &str, value: i64) -> Result<String, Error> {
         return Err(Error::InvalidValue(value));
     }
     Ok(build_id(prefix, value, None))
+}
+
+fn first_id_with_epoch(unix_ms: i64, epoch: i64) -> Result<i64, Error> {
+    match unix_ms.checked_sub(epoch) {
+        Some(ts) if (0..=MAX_TIMESTAMP).contains(&ts) => Ok(ts << (NODE_BITS + SEQUENCE_BITS)),
+        _ => Err(Error::InvalidValue(unix_ms)),
+    }
+}
+
+/// The smallest raw integer an ID created at `unix_ms` could have.
+///
+/// Use it to query a time range on the primary key:
+/// `id >= first_id_at(start) AND id < first_id_at(end)`.
+///
+/// ```
+/// // Everything created in 2026 or later.
+/// assert_eq!(entityid::first_id_at(1767225600000)?, 132271570944000000);
+/// # Ok::<(), entityid::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`Error::InvalidValue`] for a time the default epoch can't represent.
+pub fn first_id_at(unix_ms: i64) -> Result<i64, Error> {
+    first_id_with_epoch(unix_ms, DEFAULT_EPOCH)
 }
 
 // ------------------------------------------------------------------------- //
@@ -588,7 +628,8 @@ impl EntityBuilder {
     /// # Errors
     ///
     /// [`Error::InvalidNode`] for a node above 1023 or an invalid
-    /// `ENTITY_NODE_ID`, and [`Error::InvalidEpoch`] for a negative epoch.
+    /// `ENTITY_NODE_ID`, and [`Error::InvalidEpoch`] for an epoch that is
+    /// negative or above `2^63 - 2^41`.
     pub fn build(self) -> Result<Entity, Error> {
         let node = match self.node {
             Some(n) => n,
@@ -600,7 +641,7 @@ impl EntityBuilder {
         if node > MAX_NODE {
             return Err(Error::InvalidNode(node.to_string()));
         }
-        if self.epoch < 0 {
+        if !(0..=MAX_EPOCH).contains(&self.epoch) {
             return Err(Error::InvalidEpoch(self.epoch));
         }
         Ok(Entity {
@@ -752,13 +793,22 @@ impl Entity {
 
     /// Whether `id` is well-formed and, if given, has exactly `prefix`.
     pub fn is_valid(&self, id: &str, prefix: Option<&str>) -> bool {
-        valid_with_epoch(id, prefix, self.epoch)
+        is_well_formed(id, prefix)
+    }
+
+    /// Like the free function [`first_id_at`], using this generator's epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] for a time this epoch can't represent.
+    pub fn first_id_at(&self, unix_ms: i64) -> Result<i64, Error> {
+        first_id_with_epoch(unix_ms, self.epoch)
     }
 }
 
-fn valid_with_epoch(id: &str, prefix: Option<&str>, epoch: i64) -> bool {
-    match parse_with_epoch(id, epoch) {
-        Ok(p) => prefix.map_or(true, |want| p.prefix == want),
+fn is_well_formed(id: &str, prefix: Option<&str>) -> bool {
+    match decode(id) {
+        Ok((found, _, _)) => prefix.map_or(true, |want| found == want),
         Err(_) => false,
     }
 }
@@ -839,7 +889,7 @@ pub fn parse(id: &str) -> Result<Parsed, Error> {
 /// assert!(!entityid::is_valid("user_nope", None));
 /// ```
 pub fn is_valid(id: &str, prefix: Option<&str>) -> bool {
-    valid_with_epoch(id, prefix, DEFAULT_EPOCH)
+    is_well_formed(id, prefix)
 }
 
 #[cfg(test)]
@@ -889,3 +939,8 @@ mod tests {
         assert_eq!(g.next_id(), Err(Error::ClockBeforeEpoch));
     }
 }
+
+// Runs the README's examples as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

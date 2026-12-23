@@ -58,8 +58,12 @@ jobs:
       - run: npm test
 
   go:
-    name: Go
+    name: Go ${{ matrix.go }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.21", stable] # the oldest supported version and the newest
     defaults:
       run:
         working-directory: go
@@ -67,7 +71,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version: ${{ matrix.go }}
           cache: false # no third-party dependencies, so no go.sum to cache
       - run: go vet ./...
       - run: go test -race ./...
@@ -86,6 +90,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: rustup toolchain install 1.70 --profile minimal
+      - run: cargo +1.70 check # the oldest supported version
 
   cpp:
     name: C++ (${{ matrix.cxx }})
@@ -102,6 +108,23 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"
       - run: cmake --build build -j
       - run: ctest --test-dir build --output-on-failure
+      - name: Use the installed package from another project
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/prefix"
+          mkdir "$RUNNER_TEMP/consumer" && cd "$RUNNER_TEMP/consumer"
+          cat > CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(consumer CXX)
+          find_package(entity 1 REQUIRED)
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE entity::entity)
+          EOF
+          cat > main.cpp <<'EOF'
+          #include <entity/entity.hpp>
+          int main() { return entity::is_valid(entity::generate("user"), "user") ? 0 : 1; }
+          EOF
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prefix"
+          cmake --build build && ./build/consumer
 
   java:
     name: Java ${{ matrix.java }}
@@ -121,3 +144,37 @@ jobs:
           java-version: ${{ matrix.java }}
           cache: maven
       - run: mvn -B verify
+
+  csharp:
+    name: C#
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: csharp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test
+      - run: dotnet pack src/EntityId -c Release # catches packaging mistakes before a release
+
+  ruby:
+    name: Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.3", "3.4", "4.0"]
+    defaults:
+      run:
+        working-directory: ruby
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+          working-directory: ruby
+      - run: bundle exec rake test
+      - run: gem build entityid.gemspec # catches packaging mistakes before a release

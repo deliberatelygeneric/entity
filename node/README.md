@@ -8,7 +8,7 @@ npm install @deliberatelygeneric/entityid
 ```
 
 ```ts
-import { generate, secret, nextId, parse, isValid, encode, Entity } from "@deliberatelygeneric/entityid";
+import { generate, secret, nextId, parse, isValid, encode, firstIdAt, Entity } from "@deliberatelygeneric/entityid";
 
 generate("user");          // "user_0JEZkG9znAe"     sortable, 11-char body
 secret("api_key");         // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
@@ -19,7 +19,9 @@ parse("org_09lnvBHUweI");
 // { prefix: "org", value: 132271570944028714n, timestamp: 1767225600000,
 //   node: 7, sequence: 42, secret: false, date: 2026-01-01T00:00:00.000Z }
 
-isValid("user_0JEZkG9znAe", "user"); // true
+isValid("user_0JEZkG9znAe", "user"); // true; accepts secret IDs too, so check parse(id).secret if that matters
+
+firstIdAt(new Date("2026-01-01")); // 132271570944000000n, for WHERE id >= ...
 
 // Your own generator: fixed node, custom epoch or a custom clock.
 const ids = new Entity({ node: 7, epoch: Date.UTC(2024, 0, 1) });
@@ -36,14 +38,18 @@ ids.generate("order");
 | `sequenceStart` | fast random generator, seeded per instance | where the sequence starts in each new millisecond (low 12 bits used) |
 
 Each new millisecond's sequence starts at a random value, so two generators that
-happen to share a node collide only about 1 in 4,096 times instead of always.
+happen to share a node and each make one ID in the same millisecond collide about
+1 in 4,096 times instead of always. Busier generators collide more often.
 Pass `sequenceStart: () => 0` in tests for fully predictable IDs.
 
 - Zero dependencies, ships ESM and CommonJS with type declarations.
 - Works in Node.js 20+ and modern browsers (uses `crypto.getRandomValues`).
 - The node ID comes from the `node` option, else `ENTITY_NODE_ID`, else a random value.
   Each worker thread loads its own module instance, so give workers distinct nodes.
-- Every error is an `EntityError`.
+- Every error is an `EntityError` with a `code` such as `"invalid_id"`.
+- Optional prefix types: `const id: Id<"user"> = generate("user")` makes the compiler reject other IDs, and
+  `isValid<"user">(input, "user")` turns a checked string into an `Id<"user">`.
+- `JSON.stringify` can't write a `bigint`. Send IDs to browsers as text, with `encode`.
 
 `npm test` builds and runs the test suite (including the shared spec vectors); `npm run bench` prints throughput.
 

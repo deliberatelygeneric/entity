@@ -90,6 +90,7 @@ invalid = [
     "user_0000000000=",
     "user_00000 00000",
     "user_AzL8n0Y58m8",
+    "user_AzL8n0Y58m8" + "0123456789ABCDEFGHIJKL",  # a secret can overflow too
     "user_zzzzzzzzzzz",
     "user_LygHa16AHYF",
     "user_" + base + "0123456789ABCDEFGHIJK",
@@ -97,12 +98,19 @@ invalid = [
     "user_" + base + "0123456789ABCDEFGHIJK-",
     "abcdefghijklmnopqrstuvwxyz0123456_00000000000",
     "user_0000000000\u00e9",
+    "user_0000000000\u0660",  # a digit, but not an ASCII one
     "\u00fcser_00000000000",
+    "user_00000000000\n",
+    # Text after a secret: everything before the last underscore, the secret
+    # included, sits where the prefix belongs. Errors must not echo it.
+    "api_key_" + base + "0123456789ABCDEFGHIJKL_x",
+    "api_key_" + base + "0123456789ABCDEFGHIJKL_",
 ]
 for s in invalid:
     try:
         parse(s)
-    except entityid.EntityError:
+    except entityid.EntityError as e:
+        assert "0123456789ABCDEFGHIJ" not in str(e), "error message leaks the secret part"
         continue
     raise SystemExit(f"expected invalid: {s!r}")
 
@@ -117,6 +125,7 @@ invalid_prefixes = [
     "us-er",
     "us er",
     "us.er",
+    "user\n",
     "abcdefghijklmnopqrstuvwxyz0123456",
     "\u00fcser",
 ]
@@ -125,6 +134,24 @@ base62 = [
     {"value": str(v), "encoded": encode("x", v)[2:]}
     for v in [0, 1, 9, 10, 35, 36, 61, 62, 3843, 3844, 2**32, 2**53 - 1, 2**53, 2**62, MAX_VALUE]
 ]
+
+# The smallest value an ID made in a given Unix millisecond can have.
+first_ids = [
+    {"timestamp": ms, "value": str(entityid.first_id_at(ms))}
+    for ms in [
+        DEFAULT_EPOCH,
+        DEFAULT_EPOCH + 1,
+        1_767_225_600_000,  # 2026-01-01T00:00:00Z
+        DEFAULT_EPOCH + (1 << 41) - 1,
+    ]
+]
+invalid_timestamps = [DEFAULT_EPOCH - 1, DEFAULT_EPOCH + (1 << 41), 0, -1]
+for ms in invalid_timestamps:
+    try:
+        entityid.first_id_at(ms)
+    except entityid.EntityError:
+        continue
+    raise SystemExit(f"expected an invalid timestamp: {ms}")
 
 # Generator behaviour: a scripted clock (Unix ms), a scripted sequence-start
 # source, and the values they must yield. The starts are consumed only when the
@@ -156,6 +183,8 @@ doc = {
     "invalid": invalid,
     "invalid_prefixes": invalid_prefixes,
     "base62": base62,
+    "first_ids": first_ids,
+    "invalid_timestamps": invalid_timestamps,
     "generation": generation,
 }
 

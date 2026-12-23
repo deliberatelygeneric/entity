@@ -44,7 +44,10 @@ describe("vectors: valid", () => {
 describe("vectors: invalid", () => {
   for (const s of VECTORS.invalid) {
     test(`reject ${JSON.stringify(s)}`, () => {
-      assert.throws(() => entityid.parse(s), isEntityError);
+      assert.throws(
+        () => entityid.parse(s),
+        (err) => isEntityError(err) && !err.message.includes("0123456789ABCDEFGHIJ"),
+      );
       assert.ok(!entityid.isValid(s));
     });
   }
@@ -60,6 +63,33 @@ describe("vectors: invalid prefixes", () => {
       assert.throws(() => entityid.encode(prefix, 1n), isEntityError);
     });
   }
+});
+
+describe("vectors: first IDs", () => {
+  for (const v of VECTORS.first_ids) {
+    test(`first ID at ${v.timestamp}`, () => {
+      const value = entityid.firstIdAt(v.timestamp);
+      assert.equal(value, BigInt(v.value));
+      assert.equal(entityid.firstIdAt(new Date(v.timestamp)), value);
+      const p = entityid.parse(entityid.encode("x", value));
+      assert.deepEqual([p.timestamp, p.node, p.sequence], [v.timestamp, 0, 0]);
+    });
+  }
+  for (const ms of [...VECTORS.invalid_timestamps, NaN, Infinity, new Date(NaN), "1767225600000", null, undefined]) {
+    test(`no first ID at ${String(ms)}`, () => {
+      assert.throws(() => entityid.firstIdAt(ms), isEntityError);
+    });
+  }
+  test("fractions of a millisecond are floored", () => {
+    assert.equal(entityid.firstIdAt(DEFAULT_EPOCH + 1.9), entityid.firstIdAt(DEFAULT_EPOCH + 1));
+  });
+  test("a generator uses its own epoch", () => {
+    const g = new Entity({ node: 1, epoch: 1000, clock: fixed(1005), sequenceStart: zero });
+    assert.equal(g.firstIdAt(1005), 5n << 22n);
+    const id = g.nextId();
+    assert.ok(g.firstIdAt(1005) <= id && id < g.firstIdAt(1006));
+    assert.throws(() => g.firstIdAt(999), isEntityError);
+  });
 });
 
 describe("vectors: base62", () => {
@@ -347,7 +377,12 @@ describe("bad node", () => {
 });
 
 describe("bad epoch", () => {
-  for (const epoch of [-1, 1.5, "0", null, NaN, Infinity, 2 ** 53]) {
+  const max = Number.MAX_SAFE_INTEGER - (2 ** 41 - 1); // epoch + timestamp must stay exact
+  test("largest epoch is accepted", () => {
+    const p = new Entity({ node: 0, epoch: max }).parse("a_AzL8n0Y58m7");
+    assert.equal(p.timestamp, Number.MAX_SAFE_INTEGER);
+  });
+  for (const epoch of [-1, 1.5, "0", null, NaN, Infinity, 2 ** 53, max + 1]) {
     test(`epoch ${String(epoch)}`, () => {
       assert.throws(() => new Entity({ node: 0, epoch }), isEntityError);
     });
@@ -441,6 +476,53 @@ test("module helpers share the default generator", () => {
   assert.ok(entityid.parse(entityid.encode("c", entityid.nextId())).node === a.node);
 });
 
+test("secrets never use random bytes fetched earlier", () => {
+  // Bytes held in memory would be repeated by every process restored from one snapshot.
+  const real = crypto.getRandomValues;
+  let bytes = 0;
+  crypto.getRandomValues = function (array) {
+    bytes += array.byteLength;
+    return real.call(crypto, array);
+  };
+  try {
+    for (let i = 0; i < 3; i++) {
+      bytes = 0;
+      entityid.secret("k");
+      assert.ok(bytes >= 22 && bytes <= 128, `${bytes} bytes`);
+    }
+  } finally {
+    crypto.getRandomValues = real;
+  }
+});
+
+test("messages have no raw control characters", () => {
+  for (const c of ["\n", "\u007f", "\u0085", "\u009b", "\u2028"]) {
+    assert.throws(() => entityid.generate(`a${c}b`), (err) => isEntityError(err) && !err.message.includes(c));
+  }
+});
+
+test("errors carry a code", () => {
+  const code = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      assert.ok(isEntityError(err), String(err));
+      return err.code;
+    }
+    return undefined;
+  };
+  assert.equal(code(() => entityid.generate("User")), "invalid_prefix");
+  assert.equal(code(() => entityid.encode(1n, "user")), "invalid_prefix"); // swapped arguments
+  assert.equal(code(() => entityid.generate(Symbol("x"))), "invalid_prefix");
+  assert.equal(code(() => entityid.parse("nope")), "invalid_id");
+  assert.equal(code(() => entityid.encode("user", -1)), "invalid_value");
+  assert.equal(code(() => entityid.firstIdAt(0)), "invalid_value");
+  assert.equal(code(() => new Entity({ node: -1 })), "invalid_node");
+  assert.equal(code(() => new Entity({ node: 0, epoch: -1 })), "invalid_epoch");
+  assert.equal(code(() => new Entity({ node: 0, clock: fixed(0) }).nextId()), "clock_before_epoch");
+  assert.equal(code(() => new Entity({ node: 0, clock: fixed(DEFAULT_EPOCH + 2 ** 41) }).nextId()), "exhausted");
+});
+
 test("EntityError is an Error", () => {
   const err = new EntityError("boom");
   assert.ok(err instanceof Error);
@@ -461,4 +543,48 @@ test("ALPHABET is in ASCII order", () => {
 
 test("toString", () => {
   assert.equal(String(new Entity({ node: 5, epoch: 0 })), "Entity(node=5, epoch=0)");
+});
+
+// A slow, obvious parser, to check the fast one against.
+function referenceParse(id) {
+  const m = /^(.*)_([0-9A-Za-z]{11})([0-9A-Za-z]{22})?$/s.exec(id);
+  if (!m || m[1].length > 32 || !/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(m[1])) return null;
+  let value = 0n;
+  for (const c of m[2]) value = value * 62n + BigInt(ALPHABET.indexOf(c));
+  if (value > MAX_VALUE) return null;
+  const timestamp = Number(value >> 22n) + DEFAULT_EPOCH;
+  return {
+    prefix: m[1],
+    value,
+    timestamp,
+    node: Number((value >> 12n) & 1023n),
+    sequence: Number(value & 4095n),
+    secret: m[3] !== undefined,
+    date: new Date(timestamp),
+  };
+}
+
+test("parse and isValid agree with a simple reference on damaged IDs", () => {
+  let state = 1;
+  const rand = (n) => (state = (state * 48271) % 2147483647) % n; // repeatable
+  const chars = ALPHABET + "_-!\u00e9\n ";
+  const prefixes = ["a", "user", "api_key", "a".repeat(32)];
+  let rejected = 0;
+  for (let i = 0; i < 20_000; i++) {
+    // 0-B as the first digit straddles the largest value, "AzL8n0Y58m7".
+    let id = `${prefixes[rand(4)]}_${ALPHABET[rand(12)]}`;
+    for (let n = rand(2) ? 10 : 32; n > 0; n--) id += ALPHABET[rand(62)];
+    for (let edits = rand(3); edits > 0; edits--) {
+      const at = rand(id.length);
+      id = id.slice(0, at) + (rand(3) ? chars[rand(chars.length)] : "") + id.slice(at + rand(2));
+    }
+    const expected = referenceParse(id);
+    assert.equal(entityid.isValid(id), expected !== null, JSON.stringify(id));
+    if (expected) assert.deepEqual(entityid.parse(id), expected);
+    else {
+      rejected++;
+      assert.throws(() => entityid.parse(id), isEntityError);
+    }
+  }
+  assert.ok(rejected > 4_000 && rejected < 16_000, `${rejected} rejected`);
 });

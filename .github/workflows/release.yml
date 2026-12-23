@@ -9,6 +9,7 @@ name: Release
 # runs the full test suite, tags v<version> and go/v<version>, publishes to every
 # registry and creates a GitHub Release. Each registry is skipped if it already
 # has the version, so a failed release can simply be re-run with "Run workflow".
+# Packages are built from the tag, so a re-run can't pick up newer code from main.
 
 on:
   push:
@@ -25,6 +26,7 @@ concurrency:
 jobs:
   plan:
     name: Check version
+    if: github.ref == 'refs/heads/main' # "Run workflow" can be started from any branch
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -91,6 +93,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -125,6 +129,8 @@ jobs:
       id-token: write # trusted publishing
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - id: exists
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/entityid/${{ needs.plan.outputs.version }}/json")
@@ -135,7 +141,7 @@ jobs:
           python-version: "3.14"
       - if: steps.exists.outputs.published == 'false'
         run: pip install build && python -m build python --outdir dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         if: steps.exists.outputs.published == 'false'
       - if: steps.exists.outputs.published == 'true'
         run: echo "PyPI already has ${{ needs.plan.outputs.version }}"
@@ -151,14 +157,18 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - id: exists
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' -A "entity-release (github.com/deliberatelygeneric/entity)" \
             "https://crates.io/api/v1/crates/entityid/${{ needs.plan.outputs.version }}")
           echo "published=$([ "$code" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         if: steps.exists.outputs.published == 'false'
-      - uses: rust-lang/crates-io-auth-action@v1
+        with:
+          toolchain: stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         if: steps.exists.outputs.published == 'false'
         id: auth
       - if: steps.exists.outputs.published == 'false'
@@ -182,6 +192,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -223,6 +235,87 @@ jobs:
             mvn -B deploy -DskipTests \
               -DaltDeploymentRepository=github::https://maven.pkg.github.com/deliberatelygeneric/entity
           fi
+
+  # The NuGet and RubyGems jobs skip a tag from before these packages existed.
+  nuget:
+    name: NuGet
+    if: vars.NUGET_USER != '' # skipped until set up, see CONTRIBUTING.md
+    needs: [plan, tag]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
+      - id: check
+        run: |
+          publish=true
+          if [ ! -d csharp ]; then
+            echo "v$VERSION has no C# package"
+            publish=false
+          elif curl -sf https://api.nuget.org/v3-flatcontainer/entityid/index.json | jq -e --arg v "$VERSION" '.versions | index($v)' >/dev/null; then
+            echo "NuGet already has $VERSION"
+            publish=false
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@v6
+        if: steps.check.outputs.publish == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - if: steps.check.outputs.publish == 'true'
+        run: dotnet pack csharp/src/EntityId -c Release -o dist
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        if: steps.check.outputs.publish == 'true'
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - if: steps.check.outputs.publish == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "dist/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  rubygems:
+    name: RubyGems
+    if: vars.RUBYGEMS_OWNER_ID != '' # skipped until set up, see CONTRIBUTING.md
+    needs: [plan, tag]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.plan.outputs.version }}
+      - id: check
+        run: |
+          publish=true
+          if [ ! -d ruby ]; then
+            echo "v$VERSION has no Ruby package"
+            publish=false
+          elif curl -sf https://rubygems.org/api/v1/versions/entityid.json | jq -e --arg v "$VERSION" 'any(.[]; .number == $v)' >/dev/null; then
+            echo "RubyGems already has $VERSION"
+            publish=false
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        if: steps.check.outputs.publish == 'true'
+        with:
+          ruby-version: "3.4"
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+        if: steps.check.outputs.publish == 'true'
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }} # needed only for the first release
+      - if: steps.check.outputs.publish == 'true'
+        working-directory: ruby
+        run: |
+          gem build entityid.gemspec
+          gem push "entityid-$VERSION.gem"
 
   go:
     name: Go
@@ -270,6 +363,8 @@ jobs:
           | Go | \`go get github.com/deliberatelygeneric/entity/go@v$VERSION\` |
           | Rust | \`cargo add entityid@$VERSION\` |
           | Java | \`io.github.deliberatelygeneric:entityid:$VERSION\` |
+          | C# | [from GitHub](https://github.com/deliberatelygeneric/entity/tree/v$VERSION/csharp#install) |
+          | Ruby | [from GitHub](https://github.com/deliberatelygeneric/entity/tree/v$VERSION/ruby#install) |
           | C++ | CMake \`FetchContent\` with \`GIT_TAG v$VERSION\` |
           EOF
           gh release create "v$VERSION" --title "Entity $VERSION" --notes-file notes.md --verify-tag

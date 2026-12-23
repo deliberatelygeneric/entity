@@ -30,11 +30,12 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Version is the version of this package.
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 const (
 	// Alphabet is the base62 alphabet, in ASCII order so that string order
@@ -65,8 +66,9 @@ const (
 	NodeEnv = "ENTITY_NODE_ID"
 )
 
-// Sentinel errors. Every error returned by this package wraps one of these,
-// so callers can test for them with errors.Is.
+// Sentinel errors, for use with errors.Is. Every error returned by this package
+// wraps one of these, except a failure of the operating system's secure random
+// source, which wraps that failure.
 var (
 	ErrInvalidPrefix    = errors.New("entity: invalid prefix")
 	ErrInvalidID        = errors.New("entity: invalid ID")
@@ -224,7 +226,8 @@ func parse(id string, epoch int64) (Parsed, error) {
 	}
 	prefix, body := id[:sep], id[sep+1:]
 	if !validPrefix(prefix) {
-		return Parsed{}, fmt.Errorf("%w: %w: %q", ErrInvalidID, ErrInvalidPrefix, prefix)
+		// Not echoed: with stray text after a secret ID, this holds the secret.
+		return Parsed{}, fmt.Errorf("%w: %w", ErrInvalidID, ErrInvalidPrefix)
 	}
 	var secret bool
 	switch len(body) {
@@ -266,8 +269,25 @@ func isValid(id string, epoch int64, prefix []string) bool {
 func Parse(id string) (Parsed, error) { return parse(id, DefaultEpoch) }
 
 // IsValid reports whether id is a well-formed Entity ID. If a prefix is given,
-// the ID must also have exactly that prefix.
+// the ID must also have exactly that prefix. Only the first prefix is used.
 func IsValid(id string, prefix ...string) bool { return isValid(id, DefaultEpoch, prefix) }
+
+func firstIDAt(t time.Time, epoch int64) (int64, error) {
+	// Compared as times, because UnixMilli overflows for extreme years.
+	if t.Before(time.UnixMilli(epoch)) || !t.Before(time.UnixMilli(epoch+MaxTimestamp).Add(time.Millisecond)) {
+		return 0, fmt.Errorf("%w: time %s does not fit this epoch", ErrInvalidValue, t)
+	}
+	return (t.UnixMilli() - epoch) << (NodeBits + SequenceBits), nil
+}
+
+// FirstIDAt returns the smallest raw integer an ID created at t could have,
+// for querying a time range on the primary key:
+//
+//	id >= FirstIDAt(start) AND id < FirstIDAt(end)
+//
+// t is floored to the millisecond. A time the default epoch can't represent
+// returns ErrInvalidValue.
+func FirstIDAt(t time.Time) (int64, error) { return firstIDAt(t, DefaultEpoch) }
 
 // --------------------------------------------------------------------------
 // Generator
@@ -312,13 +332,16 @@ func WithNode(node int) Option {
 	}
 }
 
-// WithEpoch sets a custom epoch in Unix milliseconds (must be >= 0). IDs
+// maxEpoch keeps epoch + timestamp inside an int64.
+const maxEpoch = MaxValue - MaxTimestamp
+
+// WithEpoch sets a custom epoch in Unix milliseconds (0 to 2^63 - 2^41). IDs
 // generated with a custom epoch must be parsed with the same generator's
 // Parse method. The default is DefaultEpoch.
 func WithEpoch(ms int64) Option {
 	return func(c *config) error {
-		if ms < 0 {
-			return fmt.Errorf("%w: must be non-negative, got %d", ErrInvalidEpoch, ms)
+		if ms < 0 || ms > maxEpoch {
+			return fmt.Errorf("%w: must be 0-%d, got %d", ErrInvalidEpoch, maxEpoch, ms)
 		}
 		c.epoch = ms
 		return nil
@@ -434,20 +457,20 @@ func (g *Generator) NextID() (int64, error) {
 	if clock < g.epoch {
 		return 0, ErrClockBeforeEpoch
 	}
-	now := clock - g.epoch
-	if now > g.last {
-		g.last = now
-		g.sequence = g.nextStart()
-	} else {
-		g.sequence++
-		if g.sequence > MaxSequence {
-			g.last++
-			g.sequence = 0
+	last, sequence := g.last, g.sequence+1
+	if now := clock - g.epoch; now > last {
+		if now > MaxTimestamp {
+			return 0, ErrExhausted
 		}
+		last, sequence = now, g.nextStart()
+	} else if sequence > MaxSequence {
+		last, sequence = last+1, 0
 	}
-	if g.last > MaxTimestamp {
+	// Checked before saving, so a failed call leaves the state as it was.
+	if last > MaxTimestamp {
 		return 0, ErrExhausted
 	}
+	g.last, g.sequence = last, sequence
 	return g.last<<(NodeBits+SequenceBits) | g.node<<SequenceBits | g.sequence, nil
 }
 
@@ -497,19 +520,29 @@ func (g *Generator) Parse(id string) (Parsed, error) { return parse(id, g.epoch)
 // IsValid reports whether id is well-formed (and has the prefix, if given).
 func (g *Generator) IsValid(id string, prefix ...string) bool { return isValid(id, g.epoch, prefix) }
 
+// FirstIDAt is like the package-level FirstIDAt, using this generator's epoch.
+func (g *Generator) FirstIDAt(t time.Time) (int64, error) { return firstIDAt(t, g.epoch) }
+
 // --------------------------------------------------------------------------
 // Package-level convenience API
 // --------------------------------------------------------------------------
 
-var (
-	defaultOnce sync.Once
-	defaultGen  *Generator
-	defaultErr  error
-)
+var defaultGen atomic.Pointer[Generator]
 
+// defaultGenerator creates the shared generator on first use. A failure, such
+// as an invalid ENTITY_NODE_ID, is not cached, so the next call tries again.
 func defaultGenerator() (*Generator, error) {
-	defaultOnce.Do(func() { defaultGen, defaultErr = New() })
-	return defaultGen, defaultErr
+	if g := defaultGen.Load(); g != nil {
+		return g, nil
+	}
+	g, err := New()
+	if err != nil {
+		return nil, err
+	}
+	if !defaultGen.CompareAndSwap(nil, g) {
+		g = defaultGen.Load() // another goroutine got there first
+	}
+	return g, nil
 }
 
 // Generate returns a new ID from the default generator.

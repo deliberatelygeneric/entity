@@ -1,4 +1,26 @@
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+// As <windows.h> does without NOMINMAX: the header must still compile. The
+// standard headers come first because some of them undefine these macros.
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#define max(a, b) (((a) > (b)) ? (a) : (b))
 #include <entity/entity.hpp>
+#undef min
+#undef max
 
 #include <algorithm>
 #include <climits>
@@ -134,6 +156,11 @@ TEST(invalid_vectors) {
     const std::string& s = v.str();
     harness::Context ctx("\"" + s + "\"");
     CHECK_THROWS_CODE(entity::parse(s), Code::InvalidId);
+    try {
+      entity::parse(s);
+    } catch (const Error& e) {
+      CHECK(std::string(e.what()).find("0123456789ABCDEFGHIJ") == std::string::npos);
+    }
     CHECK(!entity::is_valid(s));
     CHECK(!entity::is_valid(s, "user"));
     ++n;
@@ -163,6 +190,45 @@ TEST(base62_vectors) {
     CHECK_EQ(entity::encode("x", v["value"].as_int()), "x_" + v["encoded"].str());
     CHECK_EQ(entity::parse("x_" + v["encoded"].str()).value, v["value"].as_int());
   }
+}
+
+TEST(first_id_vectors) {
+  using std::chrono::microseconds;
+  using std::chrono::milliseconds;
+  using std::chrono::system_clock;
+  int n = 0;
+  for (const auto& v : vectors()["first_ids"].items) {
+    const std::int64_t ms = v["timestamp"].as_int();
+    harness::Context ctx(std::to_string(ms));
+    const std::int64_t value = entity::first_id_at(ms);
+    CHECK_EQ(value, v["value"].as_int());
+    const entity::Parsed p = entity::parse(entity::encode("x", value));
+    CHECK_EQ(p.timestamp, ms);
+    CHECK_EQ(p.node, 0);
+    CHECK_EQ(p.sequence, 0);
+    const system_clock::time_point tp(milliseconds{ms} + microseconds{999});  // floored
+    CHECK_EQ(entity::first_id_at(tp), value);
+    ++n;
+  }
+  CHECK(n >= 4);
+  n = 0;
+  for (const auto& v : vectors()["invalid_timestamps"].items) {
+    harness::Context ctx(std::to_string(v.as_int()));
+    CHECK_THROWS_CODE(entity::first_id_at(v.as_int()), Code::InvalidId);
+    ++n;
+  }
+  CHECK(n >= 4);
+  CHECK_THROWS_CODE(entity::first_id_at(std::int64_t{INT64_MIN}), Code::InvalidId);
+  CHECK_THROWS_CODE(entity::first_id_at(std::int64_t{INT64_MAX}), Code::InvalidId);
+}
+
+TEST(first_id_at_uses_the_generators_epoch) {
+  entity::Generator g(zero_start(opts(1, fixed(1005), 1000)));
+  CHECK_EQ(g.first_id_at(1005), std::int64_t{5} << 22);
+  const std::int64_t id = g.next_id();
+  CHECK(g.first_id_at(1005) <= id);
+  CHECK(id < g.first_id_at(1006));
+  CHECK_THROWS_CODE(g.first_id_at(999), Code::InvalidId);
 }
 
 TEST(generation_vector) {
@@ -501,6 +567,24 @@ TEST(error_type) {
   }
 }
 
+TEST(parsed_equality) {
+  CHECK(entity::parse("user_00000000001") == entity::parse("user_00000000001"));
+  CHECK(entity::parse("user_00000000001") != entity::parse("user_00000000002"));
+  CHECK(entity::parse("user_00000000001") != entity::parse("org_00000000001"));
+  entity::Parsed other = entity::parse("user_00000000001");
+  other.node = 5;
+  CHECK(other != entity::parse("user_00000000001"));
+}
+
+TEST(messages_have_no_control_characters) {
+  try {
+    entity::encode("user\nFAKE\xC2\x9BLOG LINE", 1);
+    CHECK(false);
+  } catch (const Error& e) {
+    CHECK_EQ(std::string(e.what()), std::string("invalid prefix: \"user?FAKE??LOG LINE\""));
+  }
+}
+
 TEST(errors_never_leak_the_id) {
   const std::string good = entity::secret("api_key");
   const std::string random_part = good.substr(good.size() - 22);
@@ -532,8 +616,20 @@ TEST(errors_never_leak_the_id) {
   try {
     entity::parse(good + "x");
   } catch (const Error& e) {
-    CHECK_EQ(std::string(e.what()), "invalid ID length (prefix \"api_key\")");
+    CHECK_EQ(std::string(e.what()), "invalid ID length");
   }
+}
+
+TEST(time_point_out_of_range_is_an_error) {
+  entity::Parsed p;
+  p.timestamp = entity::MAX_EPOCH;
+  bool threw = false;
+  try {
+    p.time_point();
+  } catch (const Error& e) {
+    threw = e.code() == Error::Code::InvalidEpoch;
+  }
+  CHECK(threw);
 }
 
 TEST(valid_prefix_edges) {

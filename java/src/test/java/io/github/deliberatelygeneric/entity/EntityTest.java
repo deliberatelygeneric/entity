@@ -327,6 +327,39 @@ class EntityTest {
   }
 
   @Test
+  void largestEpochDoesNotOverflow() {
+    long max = Long.MAX_VALUE - ((1L << 41) - 1);
+    Entity g = Entity.builder().node(0).epoch(max).build();
+    assertEquals(Long.MAX_VALUE, g.parse("a_AzL8n0Y58m7").timestamp());
+    EntityException e =
+        assertThrows(
+            EntityException.class, () -> Entity.builder().node(0).epoch(max + 1).build());
+    assertEquals(EntityException.Code.INVALID_EPOCH, e.code());
+  }
+
+  @Test
+  void extremeClockIsBeforeEpoch() {
+    Entity g = Entity.builder().node(0).clock(() -> Long.MIN_VALUE).build();
+    EntityException e = assertThrows(EntityException.class, g::nextId);
+    assertEquals(EntityException.Code.CLOCK_BEFORE_EPOCH, e.code());
+  }
+
+  @Test
+  void extremeClockStaysExhausted() {
+    Entity g = Entity.builder().node(0).epoch(0).clock(() -> Long.MAX_VALUE).build();
+    for (int i = 0; i < 5000; i++) {
+      assertEquals(EntityException.Code.EXHAUSTED, code(g::nextId));
+    }
+  }
+
+  @Test
+  void messagesHaveNoControlCharacters() {
+    EntityException e =
+        assertThrows(EntityException.class, () -> Entities.encode("user\nFAKE LOG LINE", 1));
+    assertEquals("invalid prefix: \"user?FAKE LOG LINE\"", e.getMessage());
+  }
+
+  @Test
   void clockBeforeEpoch() {
     Entity g = Entity.builder().node(0).clock(fixed(DEFAULT_EPOCH - 1)).build();
     assertEquals(EntityException.Code.CLOCK_BEFORE_EPOCH, code(g::nextId));

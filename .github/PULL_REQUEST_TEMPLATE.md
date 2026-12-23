@@ -21,6 +21,8 @@ Closes #
 - [ ] Rust
 - [ ] C++
 - [ ] Java
+- [ ] C#
+- [ ] Ruby
 - [ ] Spec / vectors
 
 ## Checklist

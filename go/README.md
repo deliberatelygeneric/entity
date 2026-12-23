@@ -17,6 +17,7 @@ s, err := entity.Encode("user", n)    // render a stored integer as an ID
 
 p, err := entity.Parse(id)            // p.Prefix, p.Value, p.Timestamp, p.Node, p.Sequence, p.Secret, p.Time()
 ok := entity.IsValid(id, "user")
+from, err := entity.FirstIDAt(time.Now().Add(-24 * time.Hour)) // for WHERE id >= from
 ```
 
 Use your own generator to choose a node (0-1023), a custom epoch, or a test clock:
@@ -26,7 +27,8 @@ g, err := entity.New(entity.WithNode(5), entity.WithEpoch(ms), entity.WithClock(
 ```
 
 In each new millisecond the sequence starts at a random value (0-4095) instead of 0, so two generators that share a
-node number only collide if they also draw the same start in the same millisecond (about 1 in 4,096). For predictable
+node number only collide if their sequences overlap in the same millisecond (about 1 in 4,096 for one ID each, more when
+busy). For predictable
 IDs in tests, pass `entity.WithSequenceStart(func() int { return 0 })`. Only its low 12 bits are used.
 
 If you don't pass a node, the generator reads `ENTITY_NODE_ID`. If that is not set, it picks a random node. An invalid

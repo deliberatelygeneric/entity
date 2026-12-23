@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(entity
-  VERSION 1.1.0
+  VERSION 1.2.0
   DESCRIPTION "Pragmatic, friendly and efficient unique identifiers"
   HOMEPAGE_URL "https://github.com/deliberatelygeneric/entity"
   LANGUAGES CXX)
@@ -45,6 +45,7 @@ if(ENTITY_INSTALL)
     "${CMAKE_CURRENT_BINARY_DIR}/entityConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/entityConfigVersion.cmake"
     DESTINATION "${ENTITY_CMAKE_DIR}")
+  install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/entity")
 endif()
 
 if(ENTITY_BUILD_TESTS)
@@ -75,6 +76,19 @@ if(ENTITY_BUILD_TESTS)
   target_compile_definitions(entity_tests_random_device PRIVATE
     ENTITY_VECTORS_PATH="${ENTITY_VECTORS_FILE}" ENTITY_HAS_GETENTROPY=0)
   add_test(NAME entity_tests_random_device COMMAND entity_tests_random_device)
+
+  if(NOT WIN32)
+    foreach(name a b)
+      add_library(entity_shared_${name} SHARED tests/shared_library.cpp)
+      target_link_libraries(entity_shared_${name} PRIVATE entity::entity)
+      target_compile_definitions(entity_shared_${name} PRIVATE LIBRARY_FUNCTION=generator_in_${name})
+      set_target_properties(entity_shared_${name} PROPERTIES
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    endforeach()
+    add_executable(entity_tests_shared_libraries tests/test_shared_libraries.cpp)
+    target_link_libraries(entity_tests_shared_libraries PRIVATE entity_shared_a entity_shared_b)
+    add_test(NAME entity_tests_shared_libraries COMMAND entity_tests_shared_libraries)
+  endif()
 
   add_executable(entity_bench bench/bench.cpp)
   target_link_libraries(entity_bench PRIVATE entity::entity)

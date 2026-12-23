@@ -27,6 +27,9 @@ LOCATIONS = [
     ("rust/Cargo.toml", r'^version = "([^"]+)"'),
     ("cpp/CMakeLists.txt", r"^\s+VERSION (\S+)"),
     ("java/pom.xml", r"^  <version>([^<]+)</version>"),
+    ("csharp/src/EntityId/EntityId.csproj", r"^\s+<Version>([^<]+)</Version>"),
+    ("ruby/lib/entityid/version.rb", r'^  VERSION = "([^"]+)"'),
+    ("cpp/include/entity/entity.hpp", r'^#define ENTITY_VERSION_STRING "([^"]+)"'),
 ]
 CPP_HEADER = "cpp/include/entity/entity.hpp"
 NODE_JSON = ["node/package.json", "node/package-lock.json"]
@@ -34,7 +37,11 @@ NODE_JSON = ["node/package.json", "node/package-lock.json"]
 DOCS = [
     ("README.md", r"(<version>)[^<]+(</version>)"),
     ("README.md", r"(GIT_TAG v)[0-9.]+()"),
+    ("cpp/README.md", r"(GIT_TAG        v)[0-9.]+()"),
     ("java/README.md", r"(<version>)[^<]+(</version>)"),
+    ("csharp/README.md", r"(--branch v)[0-9.]+()"),
+    ("ruby/README.md", r"(--branch v)[0-9.]+()"),
+    ("ruby/README.md", r'(tag: "v)[0-9.]+()'),
 ]
 
 
@@ -57,7 +64,7 @@ def current_versions() -> dict[str, str]:
     parts = [re.search(rf"#define ENTITY_VERSION_{p} (\d+)", header) for p in ("MAJOR", "MINOR", "PATCH")]
     if not all(parts):
         raise SystemExit(f"{CPP_HEADER}: version macros not found")
-    found[CPP_HEADER] = ".".join(m.group(1) for m in parts)
+    found[CPP_HEADER + " (numbers)"] = ".".join(m.group(1) for m in parts)
     pkg = json.loads(read(NODE_JSON[0]))
     lock = json.loads(read(NODE_JSON[1]))
     found[NODE_JSON[0]] = pkg["version"]
@@ -82,6 +89,10 @@ def bump(new: str) -> None:
     old = check()
     if tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
         raise SystemExit(f"{new} is not greater than the current version {old}")
+    major = int(new.split(".")[0])
+    if major >= 2 and f"/entity/go/v{major}\n" not in read("go/go.mod"):
+        # Go refuses v2+ tags otherwise, and a pushed tag can't be taken back.
+        raise SystemExit(f"first change the module path in go/go.mod, and every import of it, to end in /v{major}")
 
     for path, pattern in LOCATIONS:
         text = read(path)
@@ -99,7 +110,7 @@ def bump(new: str) -> None:
         data["version"] = new
         if "packages" in data:
             data["packages"][""]["version"] = new
-        write(path, json.dumps(data, indent=2) + "\n")
+        write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
     for path, pattern in DOCS:
         write(path, re.sub(pattern, rf"\g<1>{new}\g<2>", read(path)))

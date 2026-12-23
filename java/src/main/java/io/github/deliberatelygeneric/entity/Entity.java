@@ -1,5 +1,6 @@
 package io.github.deliberatelygeneric.entity;
 
+import java.time.Instant;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
@@ -44,6 +45,9 @@ public final class Entity {
   /** Environment variable consulted when no node is given explicitly. */
   public static final String NODE_ENV = "ENTITY_NODE_ID";
 
+  /** Largest accepted epoch: keeps {@code epoch + timestamp} inside a long. */
+  private static final long MAX_EPOCH = Long.MAX_VALUE - Codec.MAX_TIMESTAMP;
+
   private static final LongSupplier SYSTEM_CLOCK = System::currentTimeMillis;
 
   private final int node;
@@ -81,10 +85,10 @@ public final class Entity {
       throw new EntityException(
           EntityException.Code.INVALID_NODE, "node must be an integer 0-" + MAX_NODE + ", got " + n);
     }
-    if (b.epoch < 0) {
+    if (b.epoch < 0 || b.epoch > MAX_EPOCH) {
       throw new EntityException(
           EntityException.Code.INVALID_EPOCH,
-          "epoch must be a non-negative integer, got " + b.epoch);
+          "epoch must be between 0 and " + MAX_EPOCH + ", got " + b.epoch);
     }
     this.node = n;
     this.epoch = b.epoch;
@@ -134,7 +138,7 @@ public final class Entity {
     if (!ok || value > MAX_NODE) {
       throw new EntityException(
           EntityException.Code.INVALID_NODE,
-          NODE_ENV + " must be an integer 0-" + MAX_NODE + ", got \"" + raw + '"');
+          NODE_ENV + " must be an integer 0-" + MAX_NODE + ", got " + Codec.quote(raw));
     }
     return value;
   }
@@ -157,22 +161,30 @@ public final class Entity {
    */
   public long nextId() {
     synchronized (this) {
-      long now = clock.getAsLong() - epoch;
-      if (now < 0) {
+      long ms = clock.getAsLong();
+      if (ms < epoch) {
         throw new EntityException(
             EntityException.Code.CLOCK_BEFORE_EPOCH, "clock is before the epoch");
       }
-      if (now > last) {
-        last = now;
-        sequence = nextStart();
-      } else if (++sequence > Codec.MAX_SEQUENCE) {
-        last++;
-        sequence = 0;
+      long timestamp = ms - epoch;
+      long next;
+      if (timestamp > last) {
+        next = nextStart();
+      } else {
+        timestamp = last;
+        next = sequence + 1;
+        if (next > Codec.MAX_SEQUENCE) {
+          timestamp++;
+          next = 0;
+        }
       }
-      if (last > Codec.MAX_TIMESTAMP) {
+      // Checked before saving, so a failed call leaves the state as it was.
+      if (timestamp > Codec.MAX_TIMESTAMP) {
         throw new EntityException(
             EntityException.Code.EXHAUSTED, "timestamp space exhausted for this epoch");
       }
+      last = timestamp;
+      sequence = next;
       return (last << (Codec.NODE_BITS + Codec.SEQUENCE_BITS)) | nodeBits | sequence;
     }
   }
@@ -220,6 +232,24 @@ public final class Entity {
     return Codec.isValid(id, prefix);
   }
 
+  /**
+   * Like {@link Entities#firstIdAt(long)}, using this generator's epoch.
+   *
+   * @throws EntityException if this epoch can't represent the time
+   */
+  public long firstIdAt(long unixMillis) {
+    return Codec.firstIdAt(unixMillis, epoch);
+  }
+
+  /**
+   * Like {@link Entities#firstIdAt(Instant)}, using this generator's epoch.
+   *
+   * @throws EntityException if this epoch can't represent the time
+   */
+  public long firstIdAt(Instant when) {
+    return Codec.firstIdAt(when, epoch);
+  }
+
   @Override
   public String toString() {
     return "Entity(node=" + node + ", epoch=" + epoch + ")";
@@ -241,7 +271,7 @@ public final class Entity {
       return this;
     }
 
-    /** Custom epoch in Unix milliseconds (non-negative). Defaults to {@link #DEFAULT_EPOCH}. */
+    /** Custom epoch in Unix milliseconds (0 to 2^63 - 2^41). Defaults to {@link #DEFAULT_EPOCH}. */
     public Builder epoch(long epoch) {
       this.epoch = epoch;
       return this;

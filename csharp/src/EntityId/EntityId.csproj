@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>DeliberatelyGeneric</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <PackageId>EntityId</PackageId>
+    <Version>1.2.0</Version>
+    <Authors>Deliberately Generic</Authors>
+    <Description>Pragmatic, friendly and efficient unique identifiers: prefixed, sortable, 63-bit IDs like user_0JEZkG9znAe.</Description>
+    <PackageTags>id;identifier;unique;sortable;prefix;base62;snowflake</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/deliberatelygeneric/entity</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/deliberatelygeneric/entity</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

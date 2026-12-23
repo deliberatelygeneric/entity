@@ -54,6 +54,8 @@ go/                    Go                          (github.com/deliberatelygener
 rust/                  Rust                        (crates.io: entityid)
 cpp/                   header-only C++17           (CMake: entity::entity)
 java/                  Java 11+                    (Maven: io.github.deliberatelygeneric:entityid)
+csharp/                C#, .NET 10+                (not on NuGet yet)
+ruby/                  Ruby 3.3+                   (not on RubyGems yet)
 ```
 
 **Python is the reference implementation.** It is the one used to generate the
@@ -68,13 +70,15 @@ You only need the toolchain for the language you're changing. CI runs them all.
 | Python   | Python 3.10+      | `cd python && pip install -e '.[test]' && pytest`              |
 | Node     | Node 20+          | `cd node && npm ci && npm test`                                |
 | Go       | Go 1.21+          | `cd go && go vet ./... && go test -race ./...`                 |
-| Rust     | Rust 1.70+        | `cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Rust     | Rust stable (the crate itself builds on 1.70) | `cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | C++      | C++17, CMake 3.16+| `cd cpp && cmake -S . -B build && cmake --build build && ctest --test-dir build` |
 | Java     | JDK 11+, Maven    | `cd java && mvn -B verify`                                     |
+| C#       | .NET SDK 10+      | `cd csharp && dotnet test`                                     |
+| Ruby     | Ruby 3.3+         | `cd ruby && bundle install && bundle exec rake test`           |
 
-Benchmarks: `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
-`cargo run --release --example bench` (Rust), the `bench` target (C++), and the
-`Bench` class (Java). See each package's README.
+Benchmarks: `python bench/bench.py` (Python), `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
+`cargo run --release --example bench` (Rust), the `bench` target (C++), the
+`Bench` class (Java), `bench/EntityId.Bench` (C#) and `bench/bench.rb` (Ruby). See each package's README.
 
 ## Making a change
 
@@ -112,8 +116,8 @@ We use [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/
 | `ci`       | CI configuration                              | none         |
 | `chore`    | Maintenance that fits nothing else            | none         |
 
-**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `spec` (the standard
-and vectors), `deps`, `release`. Leave the scope out for repo-wide changes.
+**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`,
+`spec` (the standard and vectors), `deps`, `release`. Leave the scope out for repo-wide changes.
 
 **Breaking changes** add `!` after the type or scope and a `BREAKING CHANGE:`
 footer. They trigger a **major** version bump.
@@ -143,8 +147,25 @@ Releases are automatic. To cut one, a maintainer:
 The [release workflow](.github/workflows/release.yml) then runs the full test
 suite, tags `vX.Y.Z` and `go/vX.Y.Z`, and publishes to npm, PyPI, crates.io,
 Maven Central and GitHub Packages, then creates a GitHub Release from the
-changelog. A registry that already has the version is skipped, so a failed
-release can be finished with **Actions → Release → Run workflow**.
+changelog. It publishes to NuGet and RubyGems too, once they are set up (below).
+A registry that already has the version is skipped, so a failed release can be
+finished with **Actions → Release → Run workflow**.
+
+C# and Ruby aren't published yet: their jobs are skipped until the repository
+variables below exist. To start publishing, set up each registry once:
+
+- **NuGet**: add a trusted publishing policy for repository
+  `deliberatelygeneric/entity` and workflow `release.yml`, then set the
+  repository variable `NUGET_USER` to the nuget.org username.
+- **RubyGems**: add a pending trusted publisher for the gem `entityid` with the
+  same repository and workflow, then set the repository variable
+  `RUBYGEMS_OWNER_ID` to the account ID shown on that page.
+
+Then replace the "not on NuGet yet" and "not on RubyGems yet" notes in the READMEs,
+this file and the release workflow's install table, and release a new version.
+
+A major version also needs the Go module path to end in `/vN`. The bump refuses to
+run until `go/go.mod` says so.
 
 `python3 scripts/version.py` on its own prints the version and fails if any
 package disagrees.
@@ -186,12 +207,16 @@ These apply to every port.
 - **Be idiomatic.** Follow the language's naming conventions (`next_id` /
   `nextId` / `NextID`), error style (exceptions, `Result`, `error` values) and
   packaging norms.
-- **Keep the hot path lean.** No regular expressions or reflection when
-  generating or parsing. Encode into a fixed 11-byte buffer and allocate the
-  result string once.
+- **Keep the hot path lean.** No reflection when generating or parsing, and
+  regular expressions only where a benchmark shows they win (as in Python).
+  Where the language allows, encode into a fixed 11-byte buffer and allocate
+  the result string once.
 - **Never leak IDs in errors.** Error messages MUST NOT contain the ID being
-  parsed, because a rejected secret ID would otherwise end up in logs. Naming
-  the prefix is fine.
+  parsed, because a rejected secret ID would otherwise end up in logs. That
+  includes any "prefix" taken from it that isn't valid: it may be part of the
+  secret.
+- **No raw control characters in errors.** A quoted prefix or environment value
+  is escaped or cleaned, so it can't forge log lines.
 - **Never fail silently.** Invalid input raises or returns an error. Never
   truncate, clamp or guess.
 - **Thread safety.** Generators are safe to share between threads (lock, atomic
@@ -220,7 +245,7 @@ These apply to every port.
 
 # The Entity standard
 
-**Version 1.1.** This section is normative. Every implementation MUST conform to it
+**Version 1.2.** This section is normative. Every implementation MUST conform to it
 and pass [`spec/vectors.json`](spec/vectors.json).
 
 ## 1. Anatomy
@@ -314,8 +339,9 @@ return (last << 22) | (node << 12) | sequence
 - **Random sequence start.** Whenever the clock moves on to a new millisecond,
   the sequence starts at a random value from 0–4095 instead of 0. Two
   generators that share a node number then collide only if they also draw the
-  same start in the same millisecond, about 1 in 4,096 instead of always. It
-  also stops outsiders reading how many IDs were made in each millisecond.
+  same start in the same millisecond, about 1 in 4,096 instead of always. That
+  is for one ID each: if both make `k` IDs in the millisecond, their ranges
+  overlap with a probability of up to `(2k − 1) / 4096`. It also stops outsiders reading how many IDs were made in each millisecond.
 - **Borrowed milliseconds start at 0.** When the sequence overflows, the next
   millisecond is borrowed and starts at 0, so peak throughput stays at 4,096
   IDs per millisecond per generator.
@@ -326,15 +352,20 @@ return (last << 22) | (node << 12) | sequence
   cryptographic, because sequence values are not secret, but each generator
   MUST be seeded independently. Implementations MUST let tests replace it, so
   the shared vectors are reproducible.
-- **Forked processes.** Where pre-forking servers are common (Python), a
+- **Forked processes.** Where pre-forking servers are common (Python, Ruby), a
   forked child SHOULD re-draw a random node and re-seed `start()`, so workers
   don't inherit identical generators. Nodes set explicitly stay as they are.
+- **Copied memory.** Random bytes for secrets MUST NOT be fetched ahead and kept
+  for later IDs: processes started from one snapshot would share them. A
+  generator SHOULD NOT be copyable where the language makes that easy.
 - **Never blocks.** On sequence overflow, or if the wall clock moves backwards,
   the generator borrows the next millisecond instead of sleeping. Under
   sustained load above about 4 million IDs per second per generator, timestamps
   can therefore run slightly ahead of the wall clock. They catch up once load
   drops.
-- **Strictly monotonic** per generator, so IDs are unique per node.
+- **Strictly monotonic** per generator, so a generator never repeats an ID. Two
+  generators with the same node, including one process before and after a
+  restart, have no such guarantee.
 - The clock is read exactly once per ID.
 - After a timestamp-exhausted error, an implementation MAY either keep `last`
   advanced or leave its state unchanged. Either way, it MUST NOT return an ID
@@ -351,8 +382,8 @@ In order of precedence:
 3. A cryptographically random value from 0–1023, chosen once per generator.
 
 The random default, together with the random sequence start (§6), makes
-collisions rare but not impossible. Large fleets SHOULD assign node IDs
-explicitly, which rules collisions out entirely.
+collisions rare but not impossible. Large or busy fleets SHOULD give every
+running generator its own node number, which rules out collisions between them.
 
 ## 8. API surface
 
@@ -366,11 +397,13 @@ Names follow each language's conventions. Every implementation provides:
 | `next_id`   | The raw 63-bit integer, for database primary keys.            |
 | `encode`    | `(prefix, integer) → string`, to render a stored integer.     |
 | `parse`     | `string → {prefix, value, timestamp, node, sequence, secret}` |
-| `is_valid`  | `(string, optional expected prefix) → bool`, never errors.    |
+| `is_valid`  | `(string, optional expected prefix) → bool`, never errors. Accepts normal and secret IDs. |
+| `first_id_at` | `time → integer`: the smallest value an ID made at that time can have, `(time − epoch) << 22`. A time outside the epoch's 41 bits is an error. |
 
 - `parse().timestamp` is Unix milliseconds (the epoch is added back).
 - Module- or package-level helpers use a lazily created default generator and
-  the default epoch. `parse`, `encode` and `is_valid` MUST NOT need a generator.
+  the default epoch. `parse`, `encode`, `is_valid` and `first_id_at` MUST NOT need a
+  generator.
 
 ## 9. Errors
 
@@ -380,17 +413,19 @@ partial result, for:
 | Condition                         | Typical name         |
 |-----------------------------------|----------------------|
 | Invalid prefix                    | `InvalidPrefix`      |
-| Malformed ID or base62 overflow   | `InvalidId`          |
-| `encode` value outside 0…2^63−1   | `InvalidValue`       |
+| Malformed ID or base62 overflow   | `InvalidId` (or `InvalidPrefix`, when `parse` finds a bad prefix) |
+| `encode` value outside 0…2^63−1, or `first_id_at` time out of range | `InvalidValue` (some ports use `InvalidId`) |
 | Node outside 0–1023               | `InvalidNode`        |
 | Epoch negative or too large¹     | `InvalidEpoch`       |
 | Clock before epoch                | `ClockBeforeEpoch`   |
 | Timestamp space exhausted         | `Exhausted`          |
 
-¹ Implementations with fixed-width integers MAY also reject epochs above
-`2^63 − 2^41` so that `epoch + timestamp` can never overflow.
+¹ Implementations with fixed-width integers MUST reject epochs above
+`2^63 − 2^41`, so that `epoch + timestamp` can never overflow. The same applies
+to the largest exact integer of a language without 64-bit timestamps.
 
-Error messages MUST NOT include the ID being parsed.
+Error messages MUST NOT include the ID being parsed, or any part of it that
+failed validation.
 
 ## 10. Conformance
 
@@ -402,6 +437,8 @@ An implementation conforms when its test suite:
    - `invalid`: every string fails to parse and `is_valid` returns false;
    - `invalid_prefixes`: `generate`, `secret` and `encode` reject each one;
    - `base62`: encode and decode each value;
+   - `first_ids`: `first_id_at` returns each value;
+   - `invalid_timestamps`: `first_id_at` rejects each time;
    - `generation`: a generator with `node`, a scripted `clock` and a scripted
      `sequence_starts` source yields exactly `values`;
 2. and tests sequence overflow without blocking, monotonic and sorted output,

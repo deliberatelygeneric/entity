@@ -31,7 +31,12 @@ type vectorFile struct {
 		Value   string `json:"value"`
 		Encoded string `json:"encoded"`
 	} `json:"base62"`
-	Generation struct {
+	FirstIDs []struct {
+		Timestamp int64  `json:"timestamp"`
+		Value     string `json:"value"`
+	} `json:"first_ids"`
+	InvalidTimestamps []int64 `json:"invalid_timestamps"`
+	Generation        struct {
 		Node           int      `json:"node"`
 		Clock          []int64  `json:"clock"`
 		SequenceStarts []int    `json:"sequence_starts"`
@@ -42,6 +47,9 @@ type vectorFile struct {
 func loadVectors(t testing.TB) vectorFile {
 	t.Helper()
 	raw, err := os.ReadFile("../spec/vectors.json")
+	if errors.Is(err, os.ErrNotExist) && os.Getenv("CI") == "" {
+		t.Skip("spec/vectors.json is only in the repository, not in the published module")
+	}
 	if err != nil {
 		t.Fatalf("reading vectors: %v", err)
 	}
@@ -121,8 +129,12 @@ func TestInvalidVectors(t *testing.T) {
 	for _, s := range loadVectors(t).Invalid {
 		s := s
 		t.Run(s, func(t *testing.T) {
-			if _, err := Parse(s); !errors.Is(err, ErrInvalidID) {
+			_, err := Parse(s)
+			if !errors.Is(err, ErrInvalidID) {
 				t.Fatalf("Parse(%q) err = %v, want ErrInvalidID", s, err)
+			}
+			if strings.Contains(err.Error(), "0123456789ABCDEFGHIJ") {
+				t.Fatalf("error leaks the secret part: %v", err)
 			}
 			if IsValid(s) {
 				t.Fatalf("IsValid(%q) = true", s)
@@ -160,6 +172,49 @@ func TestBase62Vectors(t *testing.T) {
 		if err != nil || p.Value != n {
 			t.Errorf("Parse(x_%s) = %d, %v; want %d", v.Encoded, p.Value, err, n)
 		}
+	}
+}
+
+func TestFirstIDVectors(t *testing.T) {
+	vectors := loadVectors(t)
+	if len(vectors.FirstIDs) == 0 || len(vectors.InvalidTimestamps) == 0 {
+		t.Fatal("no first_ids vectors")
+	}
+	for _, v := range vectors.FirstIDs {
+		n, err := FirstIDAt(time.UnixMilli(v.Timestamp).Add(999 * time.Microsecond)) // floored
+		if err != nil || n != mustInt(t, v.Value) {
+			t.Errorf("FirstIDAt(%d) = %d, %v; want %s", v.Timestamp, n, err, v.Value)
+		}
+		s, _ := Encode("x", n)
+		if p, err := Parse(s); err != nil || p.Timestamp != v.Timestamp || p.Node != 0 || p.Sequence != 0 {
+			t.Errorf("Parse(%q) = %+v, %v", s, p, err)
+		}
+	}
+	for _, ms := range vectors.InvalidTimestamps {
+		if _, err := FirstIDAt(time.UnixMilli(ms)); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("FirstIDAt(%d) err = %v", ms, err)
+		}
+	}
+	// Far outside what UnixMilli can represent.
+	for _, when := range []time.Time{{}, time.Unix(1<<60, 0), time.Unix(-1<<60, 0)} {
+		if _, err := FirstIDAt(when); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("FirstIDAt(%v) err = %v", when.Unix(), err)
+		}
+	}
+}
+
+func TestFirstIDAtUsesGeneratorEpoch(t *testing.T) {
+	g := mustNew(t, WithNode(1), WithEpoch(1000), WithClock(fixed(1005)), WithSequenceStart(zero))
+	lo, err := g.FirstIDAt(time.UnixMilli(1005))
+	if err != nil || lo != 5<<22 {
+		t.Fatalf("lo = %d, %v", lo, err)
+	}
+	hi, _ := g.FirstIDAt(time.UnixMilli(1006))
+	if id, err := g.NextID(); err != nil || id < lo || id >= hi {
+		t.Fatalf("id %d not in [%d, %d): %v", id, lo, hi, err)
+	}
+	if _, err := g.FirstIDAt(time.UnixMilli(999)); !errors.Is(err, ErrInvalidValue) {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -373,7 +428,7 @@ func TestBorrowedMillisecondStartsAtZero(t *testing.T) {
 }
 
 func TestSequenceStartUsesLow12Bits(t *testing.T) {
-	for in, want := range map[int]int{4096*3 + 42: 42, -1: 4095, -4096: 0, -4095: 1, 1 << 40: 0} {
+	for in, want := range map[int]int{4096*3 + 42: 42, -1: 4095, -4096: 0, -4095: 1, 1 << 30: 0} {
 		g := mustNew(t, WithNode(1), WithClock(fixed(DefaultEpoch+5)),
 			WithSequenceStart(func() int { return in }))
 		v, err := g.NextID()
@@ -558,7 +613,7 @@ func TestTimestampExhaustion(t *testing.T) {
 }
 
 func TestBadNode(t *testing.T) {
-	for _, n := range []int{-1, 1024, 1 << 40} {
+	for _, n := range []int{-1, 1024, 1 << 30} {
 		if _, err := New(WithNode(n)); !errors.Is(err, ErrInvalidNode) {
 			t.Errorf("WithNode(%d): %v", n, err)
 		}
@@ -571,8 +626,15 @@ func TestBadNode(t *testing.T) {
 }
 
 func TestBadEpoch(t *testing.T) {
-	if _, err := New(WithNode(0), WithEpoch(-1)); !errors.Is(err, ErrInvalidEpoch) {
-		t.Fatalf("err = %v", err)
+	const max = MaxValue - MaxTimestamp // epoch + timestamp must fit an int64
+	for _, epoch := range []int64{-1, max + 1, MaxValue} {
+		if _, err := New(WithNode(0), WithEpoch(epoch)); !errors.Is(err, ErrInvalidEpoch) {
+			t.Fatalf("epoch %d: err = %v", epoch, err)
+		}
+	}
+	p, err := mustNew(t, WithNode(0), WithEpoch(max)).Parse("a_AzL8n0Y58m7")
+	if err != nil || p.Timestamp != MaxValue {
+		t.Fatalf("largest epoch: %d, %v", p.Timestamp, err)
 	}
 }
 
@@ -617,7 +679,7 @@ func TestBadNodeEnv(t *testing.T) {
 }
 
 func TestDefaultGeneratorPropagatesEnvError(t *testing.T) {
-	reset := func() { defaultOnce, defaultGen, defaultErr = sync.Once{}, nil, nil }
+	reset := func() { defaultGen.Store(nil) }
 	reset()
 	t.Cleanup(reset)
 	t.Setenv(NodeEnv, "9999")
@@ -643,6 +705,32 @@ func TestDefaultGeneratorPropagatesEnvError(t *testing.T) {
 	}
 	if node := int(v>>SequenceBits) & MaxNode; node != 12 {
 		t.Fatalf("default node = %d", node)
+	}
+}
+
+func TestDefaultGeneratorRecoversFromBadEnv(t *testing.T) {
+	saved := defaultGen.Swap(nil)
+	defer defaultGen.Store(saved)
+	t.Setenv(NodeEnv, "abc")
+	if _, err := Generate("user"); !errors.Is(err, ErrInvalidNode) {
+		t.Fatalf("err = %v", err)
+	}
+	t.Setenv(NodeEnv, "7")
+	id, err := Generate("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Parse(id); p.Node != 7 {
+		t.Fatalf("node = %d, want 7", p.Node)
+	}
+}
+
+func TestExtremeClockStaysExhausted(t *testing.T) {
+	g := mustNew(t, WithNode(0), WithEpoch(0), WithClock(fixed(MaxValue)))
+	for i := 0; i < 5000; i++ {
+		if id, err := g.NextID(); !errors.Is(err, ErrExhausted) {
+			t.Fatalf("call %d = %d, %v", i, id, err)
+		}
 	}
 }
 

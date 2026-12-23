@@ -1,5 +1,5 @@
 // Tiny micro-benchmark: `npm run bench`.
-import { Entity, generate, parse, secret, nextId, encode } from "../dist/esm/index.js";
+import { Entity, generate, parse, secret, nextId, encode, isValid } from "../dist/esm/index.js";
 
 function bench(name, fn, ms = 1000) {
   for (let i = 0; i < 50_000; i++) fn(i); // warm up
@@ -27,3 +27,5 @@ bench("nextId()", () => nextId());
 bench("encode(bigint)", () => encode("user", value));
 bench("parse()", (i) => parse(ids[i & 1023]));
 bench("parse(secret)", (i) => parse(secrets[i & 1023]));
+bench("isValid()", (i) => isValid(ids[i & 1023]));
+bench("isValid(malformed)", () => isValid("user_0JEZkG9zn!e"));
