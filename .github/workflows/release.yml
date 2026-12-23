@@ -363,8 +363,8 @@ jobs:
           | Go | \`go get github.com/deliberatelygeneric/entity/go@v$VERSION\` |
           | Rust | \`cargo add entityid@$VERSION\` |
           | Java | \`io.github.deliberatelygeneric:entityid:$VERSION\` |
-          | C# | [from GitHub](https://github.com/deliberatelygeneric/entity/tree/v$VERSION/csharp#install) |
-          | Ruby | [from GitHub](https://github.com/deliberatelygeneric/entity/tree/v$VERSION/ruby#install) |
+          | C# | \`dotnet add package EntityId --version $VERSION\` |
+          | Ruby | \`gem install entityid -v $VERSION\` |
           | C++ | CMake \`FetchContent\` with \`GIT_TAG v$VERSION\` |
           EOF
           gh release create "v$VERSION" --title "Entity $VERSION" --notes-file notes.md --verify-tag

@@ -13,7 +13,7 @@
  * @packageDocumentation
  */
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.2.1";
 
 /** The base62 alphabet, in ASCII order so string order equals numeric order. */
 export const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";

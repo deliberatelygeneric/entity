@@ -39,9 +39,6 @@ DOCS = [
     ("README.md", r"(GIT_TAG v)[0-9.]+()"),
     ("cpp/README.md", r"(GIT_TAG        v)[0-9.]+()"),
     ("java/README.md", r"(<version>)[^<]+(</version>)"),
-    ("csharp/README.md", r"(--branch v)[0-9.]+()"),
-    ("ruby/README.md", r"(--branch v)[0-9.]+()"),
-    ("ruby/README.md", r'(tag: "v)[0-9.]+()'),
 ]
 
 

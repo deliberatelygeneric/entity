@@ -5,17 +5,8 @@ See the [main README](https://github.com/deliberatelygeneric/entity#readme) for 
 
 ## Install
 
-entityid isn't on RubyGems yet. Install it from GitHub by adding this to your `Gemfile`, then run `bundle install`:
-
-```ruby
-gem "entityid", git: "https://github.com/deliberatelygeneric/entity", tag: "v1.2.0", glob: "ruby/*.gemspec"
-```
-
-Without Bundler, build the gem yourself:
-
 ```sh
-git clone --depth 1 --branch v1.2.0 https://github.com/deliberatelygeneric/entity
-cd entity/ruby && gem build entityid.gemspec && gem install ./entityid-*.gem
+bundle add entityid   # or: gem install entityid
 ```
 
 ## Usage

@@ -1,6 +1,6 @@
 {
   "name": "@deliberatelygeneric/entityid",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "🧬 A pragmatic, friendly and efficient unique identifier package",
   "license": "Apache-2.0",
   "type": "module",

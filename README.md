@@ -60,8 +60,8 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Rust       | `cargo add entityid`                                          |
 | C++17      | header-only: [CMake `FetchContent`](cpp/) or copy [`entity.hpp`](cpp/include/entity/entity.hpp) |
 | Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
-| C# (.NET 10+) | not on NuGet yet: [install from GitHub](csharp/#install)   |
-| Ruby 3.3+  | not on RubyGems yet: [install from GitHub](ruby/#install)     |
+| C# (.NET 10+) | `dotnet add package EntityId`                              |
+| Ruby 3.3+  | `gem install entityid`                                        |
 
 ## Normal IDs and secret IDs
 
@@ -594,7 +594,7 @@ ids.generate("order");
 include(FetchContent)
 FetchContent_Declare(entity
   GIT_REPOSITORY https://github.com/deliberatelygeneric/entity
-  GIT_TAG v1.2.0
+  GIT_TAG v1.2.1
   SOURCE_SUBDIR cpp)
 FetchContent_MakeAvailable(entity)
 target_link_libraries(app PRIVATE entity::entity)
@@ -625,7 +625,7 @@ ids.generate("order");
 <dependency>
   <groupId>io.github.deliberatelygeneric</groupId>
   <artifactId>entityid</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
 </dependency>
 ```
 </details>

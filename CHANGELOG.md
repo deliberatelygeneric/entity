@@ -17,6 +17,13 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-23
+
+### Added
+
+- C# is on NuGet as `EntityId`, and Ruby is on RubyGems as `entityid`. The other
+  packages are unchanged.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added
@@ -114,7 +121,8 @@ Versioning rules for Entity:
   (`github.com/deliberatelygeneric/entity/go`), Rust (`entityid`), header-only
   C++17 (`entity::entity`) and Java 11+ (`io.github.deliberatelygeneric:entityid`).
 
-[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/deliberatelygeneric/entity/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/deliberatelygeneric/entity/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/deliberatelygeneric/entity/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/deliberatelygeneric/entity/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/deliberatelygeneric/entity/releases/tag/v1.0.0
