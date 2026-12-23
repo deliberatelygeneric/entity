@@ -54,8 +54,8 @@ go/                    Go                          (github.com/deliberatelygener
 rust/                  Rust                        (crates.io: entityid)
 cpp/                   header-only C++17           (CMake: entity::entity)
 java/                  Java 11+                    (Maven: io.github.deliberatelygeneric:entityid)
-csharp/                C#, .NET 10+                (not on NuGet yet)
-ruby/                  Ruby 3.3+                   (not on RubyGems yet)
+csharp/                C#, .NET 10+                (NuGet: EntityId)
+ruby/                  Ruby 3.3+                   (RubyGems: entityid)
 ```
 
 **Python is the reference implementation.** It is the one used to generate the
@@ -146,23 +146,15 @@ Releases are automatic. To cut one, a maintainer:
 
 The [release workflow](.github/workflows/release.yml) then runs the full test
 suite, tags `vX.Y.Z` and `go/vX.Y.Z`, and publishes to npm, PyPI, crates.io,
-Maven Central and GitHub Packages, then creates a GitHub Release from the
-changelog. It publishes to NuGet and RubyGems too, once they are set up (below).
+Maven Central, NuGet, RubyGems and GitHub Packages, then creates a GitHub Release from the
+changelog.
 A registry that already has the version is skipped, so a failed release can be
 finished with **Actions → Release → Run workflow**.
 
-C# and Ruby aren't published yet: their jobs are skipped until the repository
-variables below exist. To start publishing, set up each registry once:
-
-- **NuGet**: add a trusted publishing policy for repository
-  `deliberatelygeneric/entity` and workflow `release.yml`, then set the
-  repository variable `NUGET_USER` to the nuget.org username.
-- **RubyGems**: add a pending trusted publisher for the gem `entityid` with the
-  same repository and workflow, then set the repository variable
-  `RUBYGEMS_OWNER_ID` to the account ID shown on that page.
-
-Then replace the "not on NuGet yet" and "not on RubyGems yet" notes in the READMEs,
-this file and the release workflow's install table, and release a new version.
+NuGet and RubyGems trust this repository's `release.yml` through trusted
+publishing. Their jobs need two repository variables, and are skipped without
+them: `NUGET_USER`, the nuget.org username that owns the policy, and
+`RUBYGEMS_OWNER_ID`, the RubyGems account ID.
 
 A major version also needs the Go module path to end in `/vN`. The bump refuses to
 run until `go/go.mod` says so.

@@ -17,6 +17,11 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+### Added
+
+- C# is on NuGet as `EntityId`, and Ruby is on RubyGems as `entityid`. The other
+  packages are unchanged.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

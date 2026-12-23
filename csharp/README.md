@@ -5,17 +5,9 @@ See the [main README](https://github.com/deliberatelygeneric/entity#readme) for 
 
 ## Install
 
-EntityId isn't on NuGet yet. From your project's folder, get the source from GitHub and
-reference it:
-
 ```sh
-git clone --depth 1 --branch v1.2.0 https://github.com/deliberatelygeneric/entity ../entity
-dotnet add reference ../entity/csharp/src/EntityId/EntityId.csproj
+dotnet add package EntityId
 ```
-
-Keep it next to your project's folder, not inside it: .NET compiles every `.cs` file inside. In a Git repository, use
-`git submodule add https://github.com/deliberatelygeneric/entity ../entity` instead of cloning, so that everyone who
-builds your app gets the same source.
 
 ## Usage
 
