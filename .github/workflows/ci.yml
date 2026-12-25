@@ -1,5 +1,9 @@
 name: CI
 
+# The jobs run on our own machines, which the repository variable CI_RUNNER names as a JSON list of
+# labels, ["self-hosted", "entity-ci"]. Every job there gets a fresh machine. Pull requests from
+# forks run on GitHub's machines, and so does everything if the variable is deleted.
+
 on:
   push:
     branches: [main]
@@ -12,7 +16,7 @@ permissions:
 jobs:
   vectors:
     name: Spec vectors are up to date
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -23,7 +27,7 @@ jobs:
 
   python:
     name: Python ${{ matrix.python }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +45,7 @@ jobs:
 
   node:
     name: Node ${{ matrix.node }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +63,7 @@ jobs:
 
   go:
     name: Go ${{ matrix.go }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +82,7 @@ jobs:
 
   rust:
     name: Rust
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: rust
@@ -95,7 +99,7 @@ jobs:
 
   cpp:
     name: C++ (${{ matrix.cxx }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -128,7 +132,7 @@ jobs:
 
   java:
     name: Java ${{ matrix.java }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -147,7 +151,7 @@ jobs:
 
   csharp:
     name: C#
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: csharp
@@ -161,7 +165,7 @@ jobs:
 
   ruby:
     name: Ruby ${{ matrix.ruby }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
     strategy:
       fail-fast: false
       matrix:
