@@ -58,6 +58,7 @@ csharp/                C#, .NET 10+                (NuGet: EntityId)
 ruby/                  Ruby 3.3+                   (RubyGems: entityid)
 php/                   PHP 8.3+                    (Composer: deliberatelygeneric/entityid)
 composer.json          the PHP package; Composer only reads it from the top directory
+postgres/              SQL functions for PostgreSQL
 ```
 
 **Python is the reference implementation.** It is the one used to generate the
@@ -78,6 +79,7 @@ You only need the toolchain for the language you're changing. CI runs them all.
 | C#       | .NET SDK 10+      | `cd csharp && dotnet test`                                     |
 | Ruby     | Ruby 3.3+         | `cd ruby && bundle install && bundle exec rake test`           |
 | PHP      | 64-bit PHP 8.3+, Composer | `composer install && php/vendor/bin/phpunit -c php`    |
+| PostgreSQL functions | Node 20+ (it runs a PostgreSQL of its own) | `cd postgres && npm ci && npm test` |
 
 Benchmarks: `python bench/bench.py` (Python), `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
 `cargo run --release --example bench` (Rust), the `bench` target (C++), the
@@ -119,7 +121,7 @@ We use [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/
 | `ci`       | CI configuration                              | none         |
 | `chore`    | Maintenance that fits nothing else            | none         |
 
-**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`, `php`,
+**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`, `php`, `postgres`,
 `spec` (the standard and vectors), `deps`, `release`. Leave the scope out for repo-wide changes.
 
 **Breaking changes** add `!` after the type or scope and a `BREAKING CHANGE:`
@@ -151,6 +153,7 @@ The [release workflow](.github/workflows/release.yml) then runs the full test
 suite, tags `vX.Y.Z` and `go/vX.Y.Z`, and publishes to npm, PyPI, crates.io,
 Maven Central, NuGet, RubyGems and GitHub Packages, then creates a GitHub Release from the
 changelog.
+Packagist takes the PHP package from the tag by itself.
 A registry that already has the version is skipped, so a failed release can be
 finished with **Actions → Release → Run workflow**.
 
@@ -240,7 +243,7 @@ These apply to every port.
 
 # The Entity standard
 
-**Version 1.2.** This section is normative. Every implementation MUST conform to it
+**Version 1.3.** This section is normative. Every implementation MUST conform to it
 and pass [`spec/vectors.json`](spec/vectors.json).
 
 ## 1. Anatomy
@@ -391,14 +394,20 @@ Names follow each language's conventions. Every implementation provides:
 | `secret`    | `prefix → "prefix_<11 chars><22 chars>"`                      |
 | `next_id`   | The raw 63-bit integer, for database primary keys.            |
 | `encode`    | `(prefix, integer) → string`, to render a stored integer.     |
+| `decode`    | `(prefix, string) → integer`, the inverse of `encode`, for an ID from outside. Accepts only a normal ID with exactly that prefix. |
 | `parse`     | `string → {prefix, value, timestamp, node, sequence, secret}` |
 | `is_valid`  | `(string, optional expected prefix) → bool`, never errors. Accepts normal and secret IDs. |
 | `first_id_at` | `time → integer`: the smallest value an ID made at that time can have, `(time − epoch) << 22`. A time outside the epoch's 41 bits is an error. |
 
 - `parse().timestamp` is Unix milliseconds (the epoch is added back).
 - Module- or package-level helpers use a lazily created default generator and
-  the default epoch. `parse`, `encode`, `is_valid` and `first_id_at` MUST NOT need a
-  generator.
+  the default epoch. `parse`, `encode`, `decode`, `is_valid` and `first_id_at` MUST NOT
+  need a generator.
+- `decode` MUST reject a secret ID, so that each integer has one accepted text. It MUST
+  report an invalid `prefix` argument as `InvalidPrefix`, and anything wrong with the
+  ID, its prefix included, as `InvalidId`: the first is a mistake in the program, the
+  second is bad input. It MUST NOT show either argument in the error, because with the
+  two swapped the prefix is the ID.
 
 ## 9. Errors
 
@@ -409,6 +418,7 @@ partial result, for:
 |-----------------------------------|----------------------|
 | Invalid prefix                    | `InvalidPrefix`      |
 | Malformed ID or base62 overflow   | `InvalidId` (or `InvalidPrefix`, when `parse` finds a bad prefix) |
+| `decode` of a secret ID or another prefix | `InvalidId`  |
 | `encode` value outside 0…2^63−1, or `first_id_at` time out of range | `InvalidValue` (some ports use `InvalidId`) |
 | Node outside 0–1023               | `InvalidNode`        |
 | Epoch negative or too large¹     | `InvalidEpoch`       |
@@ -427,8 +437,9 @@ failed validation.
 An implementation conforms when its test suite:
 
 1. passes every entry in `spec/vectors.json`:
-   - `valid`: parse each ID into exactly the listed fields, and `encode` each
-     non-secret entry back to the same string;
+   - `valid`: parse each ID into exactly the listed fields, `encode` each
+     non-secret entry back to the same string, and `decode` it to its value;
+   - `decode_errors`: `decode` fails with the listed kind of error;
    - `invalid`: every string fails to parse and `is_valid` returns false;
    - `invalid_prefixes`: `generate`, `secret` and `encode` reject each one;
    - `base62`: encode and decode each value;
