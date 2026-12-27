@@ -48,11 +48,14 @@ $ids->generate('user');                // "user_09lnvBHUqFE"
 ```
 
 - **PHP-FPM and other servers that start afresh for each request:** the default generator lasts for one request, so
-  every request picks its own random node. Leave `ENTITY_NODE_ID` unset there: all the workers would share it. As
-  always, keep a `PRIMARY KEY` or `UNIQUE` constraint. See
-  [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
+  every request picks its own random node. Leave `ENTITY_NODE_ID` unset there: all the workers would share it. At 10 new
+  IDs a second, expect one duplicate every 2 to 3 years, so keep a `PRIMARY KEY` or `UNIQUE` constraint as always. To
+  rule them out, [let PostgreSQL make the IDs](https://github.com/deliberatelygeneric/entity/tree/main/postgres#let-the-database-make-the-ids).
+  See [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
 - **Long-running processes** (queue workers, FrankenPHP, Swoole, RoadRunner) keep their generator. After a `pcntl_fork`
-  the child picks a new random node. A node set explicitly or through `ENTITY_NODE_ID` stays the same.
+  the child picks a new random node. A node set explicitly or through `ENTITY_NODE_ID` stays the same. Generators in one
+  process that share a node share a counter too, so they never repeat each other's IDs, unless one has its own `clock` or
+  `sequenceStart`.
 - The node comes from `node:`, else `ENTITY_NODE_ID` (read with `getenv`), else a random value. An invalid
   `ENTITY_NODE_ID` is an error on first use.
 - Failures throw `EntityException` (an `InvalidArgumentException`) whose `error` is an `ErrorCode` such as

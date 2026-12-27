@@ -143,6 +143,17 @@ final class GeneratorTest extends TestCase
         self::assertLessThan(30, $same); // about 5 expected
     }
 
+    public function testGeneratorsWithOneNodeNeverRepeatEachOther(): void
+    {
+        $pair = [new Generator(node: 7), new Generator(node: 7)];
+        $ids = array_map(fn($i) => $pair[$i % 2]->nextId(), range(1, 40_000));
+        $sorted = array_unique($ids);
+        sort($sorted);
+        self::assertTrue($sorted === $ids); // not assertSame, which would print 40,000 lines
+        // A generator with its own clock or start keeps to itself, so tests stay predictable.
+        self::assertSame(self::fixed(self::EPOCH)->nextId(), self::fixed(self::EPOCH)->nextId());
+    }
+
     public function testStringsSortInCreationOrder(): void
     {
         $ids = array_map(fn() => EntityId::generate('x'), range(1, 20_000));

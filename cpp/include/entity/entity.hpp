@@ -19,6 +19,8 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -341,25 +343,33 @@ inline void random62(char* out, std::size_t n) {
   }
 }
 
-/// SplitMix64: a fast, non-cryptographic PRNG. Sequence starts are not secret,
-/// so this only needs to be quick and independently seeded per generator.
-inline std::uint64_t splitmix64(std::uint64_t& state) noexcept {
-  std::uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  return z ^ (z >> 31);
-}
-
-/// A 64-bit seed from the secure random source.
-inline std::uint64_t random_seed() {
-  unsigned char buf[8];
+/// 16 bits from the secure random source.
+inline std::uint32_t random_bits() {
+  unsigned char buf[2];
   random_bytes(buf, sizeof(buf));
-  std::uint64_t seed = 0;
-  for (unsigned char b : buf) seed = (seed << 8) | b;
-  return seed;
+  return static_cast<std::uint32_t>(buf[0]) << 8 | buf[1];
 }
 
-inline int random_node() { return static_cast<int>(random_seed() & static_cast<std::uint64_t>(MAX_NODE)); }
+inline int random_node() { return static_cast<int>(random_bits() & static_cast<std::uint32_t>(MAX_NODE)); }
+
+/// The last timestamp and sequence issued for one node.
+struct Counter {
+  std::mutex mutex;
+  std::int64_t last = -1;
+  int sequence = 0;
+};
+
+/// The counter for a node and epoch. Generators that share a node share its counter as well, so
+/// they never repeat each other's IDs. The counters are never freed: a generator created later,
+/// or used while the program exits, must carry on from where the last one stopped.
+ENTITY_SHARED inline std::shared_ptr<Counter> shared_counter(int node, std::int64_t epoch) {
+  static auto& mutex = *new std::mutex;
+  static auto& counters = *new std::map<std::pair<int, std::int64_t>, std::shared_ptr<Counter>>;
+  std::lock_guard<std::mutex> lock(mutex);
+  std::shared_ptr<Counter>& counter = counters[{node, epoch}];
+  if (!counter) counter = std::make_shared<Counter>();
+  return counter;
+}
 
 /// Reads ENTITY_NODE_ID. Unset or empty: nullopt. Otherwise 1-4 ASCII digits <= 1023, or throws.
 inline std::optional<int> node_from_env() {
@@ -472,7 +482,7 @@ class Generator {
     /// Returns the current Unix time in milliseconds. Defaults to system_clock.
     std::function<std::int64_t()> clock;
     /// Where the sequence starts in each new millisecond; only the low 12 bits
-    /// are used. Defaults to a fast PRNG seeded once from the OS. Mainly for tests.
+    /// are used. Defaults to random bytes from the OS. Mainly for tests.
     std::function<std::uint32_t()> sequence_start;
   };
 
@@ -494,7 +504,8 @@ class Generator {
     }
     node_ = *node;
     node_bits_ = static_cast<std::int64_t>(node_) << SEQUENCE_BITS;
-    if (!start_) rng_ = detail::random_seed();
+    // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+    counter_ = clock_ || start_ ? std::make_shared<detail::Counter>() : detail::shared_counter(node_, epoch_);
   }
 
   Generator(const Generator&) = delete;
@@ -502,28 +513,29 @@ class Generator {
 
   /// The next raw 63-bit integer (ideal for a BIGINT primary key).
   std::int64_t next_id() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(counter_->mutex);
     const std::int64_t ms = clock_ ? clock_() : detail::system_clock_ms();
     if (ms < epoch_) throw Error(Error::Code::ClockBeforeEpoch, "clock is before the epoch");
     const std::int64_t now = ms - epoch_;
 
-    std::int64_t ts = last_;
-    int seq = sequence_ + 1;
-    if (now > last_) {
+    std::int64_t ts = counter_->last;
+    int seq = counter_->sequence + 1;
+    if (now > ts) {
       ts = now;
-      // Called exactly once per new millisecond, and never otherwise.
-      const std::uint64_t start = start_ ? start_() : detail::splitmix64(rng_);
-      seq = static_cast<int>(start & static_cast<std::uint64_t>(MAX_SEQUENCE));
+      // Called exactly once per new millisecond, and never otherwise. Random bytes are read each
+      // time: copies of one process would all repeat the output of a generator kept in memory.
+      const std::uint32_t start = start_ ? start_() : detail::random_bits();
+      seq = static_cast<int>(start & static_cast<std::uint32_t>(MAX_SEQUENCE));
     } else if (seq > MAX_SEQUENCE) {
-      ts = last_ + 1;
+      ++ts;
       seq = 0;
     }
     // Checked before committing, so a failed call leaves the state untouched.
     if (ts > MAX_TIMESTAMP) {
       throw Error(Error::Code::Exhausted, "timestamp space exhausted for this epoch");
     }
-    last_ = ts;
-    sequence_ = seq;
+    counter_->last = ts;
+    counter_->sequence = seq;
     return (ts << (NODE_BITS + SEQUENCE_BITS)) | node_bits_ | seq;
   }
 
@@ -566,10 +578,7 @@ class Generator {
   std::int64_t epoch_;
   std::function<std::int64_t()> clock_;
   std::function<std::uint32_t()> start_;
-  std::mutex mutex_;
-  std::uint64_t rng_ = 0;  // SplitMix64 state for the default sequence start
-  std::int64_t last_ = -1;
-  int sequence_ = 0;
+  std::shared_ptr<detail::Counter> counter_;
 };
 
 // --------------------------------------------------------------------------

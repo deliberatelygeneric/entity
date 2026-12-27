@@ -386,27 +386,32 @@ function randomNode(): number {
   return buf[0] & MAX_NODE;
 }
 
+const startBuffer = new Uint16Array(1);
+
 /**
- * A per-generator xorshift128 PRNG seeded from the secure random source.
- * Sequence starts are not secret, so a fast non-cryptographic generator is
- * fine; seeding each one separately keeps generators' streams independent.
+ * Where the sequence starts in a new millisecond. Fetched each time, because
+ * processes started from one snapshot would all repeat the output of a
+ * generator kept in memory.
  */
-function newSequenceStart(): () => number {
-  const seed = new Uint32Array(4);
-  do randomSource().getRandomValues(seed);
-  while ((seed[0] | seed[1] | seed[2] | seed[3]) === 0); // all-zero state is a fixed point
-  let x = seed[0] | 0;
-  let y = seed[1] | 0;
-  let z = seed[2] | 0;
-  let w = seed[3] | 0;
-  return () => {
-    const t = x ^ (x << 11);
-    x = y;
-    y = z;
-    z = w;
-    w = w ^ (w >>> 19) ^ (t ^ (t >>> 8));
-    return w >>> 20; // top 12 bits are the strongest
-  };
+function randomStart(): number {
+  randomSource().getRandomValues(startBuffer);
+  return startBuffer[0];
+}
+
+/** The last timestamp and sequence issued for one node. */
+type Counter = { last: number; sequence: number };
+
+// Generators that share a node share its counter as well, so they never repeat
+// each other's IDs. The map is global because `import` and `require` load
+// separate copies of this module.
+const COUNTERS = Symbol.for("@deliberatelygeneric/entityid/counters");
+
+function sharedCounter(node: number, epoch: number): Counter {
+  const counters = ((globalThis as { [COUNTERS]?: Map<string, Counter> })[COUNTERS] ??= new Map());
+  const key = `${epoch}:${node}`;
+  let counter = counters.get(key);
+  if (!counter) counters.set(key, (counter = { last: -1, sequence: 0 }));
+  return counter;
 }
 
 // --------------------------------------------------------------------------- //
@@ -419,8 +424,7 @@ export class Entity {
   readonly epoch: number;
   #clock: () => number;
   #start: () => number;
-  #last = -1;
-  #sequence = 0;
+  #counter: Counter;
   #low: number;
 
   constructor(opts: EntityOptions = {}) {
@@ -443,33 +447,38 @@ export class Entity {
     this.node = node;
     this.epoch = epoch;
     this.#clock = clock;
-    this.#start = start === undefined ? newSequenceStart() : start;
+    this.#start = start === undefined ? randomStart : start;
+    // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+    const own = opts.clock !== undefined || start !== undefined;
+    this.#counter = own ? { last: -1, sequence: 0 } : sharedCounter(node, epoch);
     this.#low = node * 4096;
   }
 
-  /** Advance the state; afterwards the ID is (#last, #low + #sequence). */
-  #advance(): void {
+  /** Moves the counter on. The new ID is (counter.last, #low + counter.sequence). */
+  #advance(): Counter {
+    const counter = this.#counter;
     const now = Math.floor(this.#clock()) - this.epoch;
     if (now < 0) throw new EntityError("clock is before the epoch", "clock_before_epoch");
     if (Number.isNaN(now)) throw new EntityError("clock returned a non-number", "invalid_value");
-    if (now > this.#last) {
+    if (now > counter.last) {
       const start = this.#start();
       if (!Number.isInteger(start)) {
         throw new EntityError(`sequenceStart returned a non-integer: ${String(start)}`, "invalid_value");
       }
-      this.#last = now;
-      this.#sequence = start & MAX_SEQUENCE;
-    } else if (++this.#sequence > MAX_SEQUENCE) {
-      this.#last += 1;
-      this.#sequence = 0;
+      counter.last = now;
+      counter.sequence = start & MAX_SEQUENCE;
+    } else if (++counter.sequence > MAX_SEQUENCE) {
+      counter.last += 1;
+      counter.sequence = 0;
     }
-    if (this.#last > MAX_TIMESTAMP) throw new EntityError("timestamp space exhausted for this epoch", "exhausted");
+    if (counter.last > MAX_TIMESTAMP) throw new EntityError("timestamp space exhausted for this epoch", "exhausted");
+    return counter;
   }
 
   /** Return the next raw 63-bit integer (ideal for a BIGINT primary key). */
   nextId(): bigint {
-    this.#advance();
-    return (BigInt(this.#last) << 22n) | BigInt(this.#low + this.#sequence);
+    const { last, sequence } = this.#advance();
+    return (BigInt(last) << 22n) | BigInt(this.#low + sequence);
   }
 
   /** Return a new ID such as `user_0JEZkG9znAe`. */
@@ -477,8 +486,8 @@ export class Entity {
   generate(prefix: string): string;
   generate(prefix: string): string {
     checkPrefix(prefix);
-    this.#advance();
-    return prefix + "_" + encodeParts(this.#last, this.#low + this.#sequence);
+    const { last, sequence } = this.#advance();
+    return prefix + "_" + encodeParts(last, this.#low + sequence);
   }
 
   /** Return a new ID with 22 extra random characters (~131 bits). */
@@ -486,8 +495,8 @@ export class Entity {
   secret(prefix: string): string;
   secret(prefix: string): string {
     checkPrefix(prefix);
-    this.#advance();
-    return prefix + "_" + encodeParts(this.#last, this.#low + this.#sequence) + randomSecret();
+    const { last, sequence } = this.#advance();
+    return prefix + "_" + encodeParts(last, this.#low + sequence) + randomSecret();
   }
 
   /** Decode an ID using this generator's epoch. */

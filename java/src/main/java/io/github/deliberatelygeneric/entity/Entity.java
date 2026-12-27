@@ -2,6 +2,8 @@ package io.github.deliberatelygeneric.entity;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
@@ -24,9 +26,10 @@ import java.util.function.LongSupplier;
  * never blocks: if more than 4096 IDs are requested within one millisecond, or the wall clock moves
  * backwards, the generator borrows the next millisecond.
  *
- * <p>Each new millisecond the sequence starts at a random value 0-4095 instead of 0, so two
- * generators that accidentally share a node collide only about 1 time in 4096 rather than always.
- * Borrowed milliseconds start at 0.
+ * <p>Each new millisecond the sequence starts at a random value 0-4095 instead of 0, so two processes
+ * that accidentally share a node collide only about 1 time in 4096 rather than always. Borrowed
+ * milliseconds start at 0. Generators in one process with the same node and epoch share a counter,
+ * so they never repeat each other's IDs, unless one has its own clock or sequence start.
  */
 public final class Entity {
 
@@ -54,14 +57,19 @@ public final class Entity {
   private final long epoch;
   private final LongSupplier clock;
   private final long nodeBits;
-  // Custom sequence-start source, or null for the built-in SplitMix64 stream below.
+  // Custom sequence-start source, or null for SecureRandom.
   private final IntSupplier start;
+  private final Counter counter;
 
-  // Guarded by "this".
-  private long last = -1;
-  private long sequence;
-  // SplitMix64 state for the default sequence start, seeded once per generator from SecureRandom.
-  private long rngState;
+  /** The last timestamp and sequence issued for one node. Guarded by its own monitor. */
+  private static final class Counter {
+    long last = -1;
+    long sequence;
+  }
+
+  // Generators that share a node share its counter as well, so they never repeat each other's IDs.
+  // Entries stay for good: a generator created later must carry on from where the last one stopped.
+  private static final ConcurrentMap<String, Counter> COUNTERS = new ConcurrentHashMap<>();
 
   /**
    * Creates a generator with the default epoch, the node from {@code ENTITY_NODE_ID} (or a random
@@ -95,9 +103,11 @@ public final class Entity {
     this.clock = b.clock;
     this.nodeBits = (long) n << Codec.SEQUENCE_BITS;
     this.start = b.sequenceStart;
-    if (start == null) {
-      this.rngState = Codec.random().nextLong();
-    }
+    // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+    this.counter =
+        clock == SYSTEM_CLOCK && start == null
+            ? COUNTERS.computeIfAbsent(epoch + ":" + node, key -> new Counter())
+            : new Counter();
   }
 
   /** Where the sequence starts in a new millisecond (0-4095). Caller holds the lock. */
@@ -105,11 +115,9 @@ public final class Entity {
     if (start != null) {
       return start.getAsInt() & Codec.MAX_SEQUENCE;
     }
-    // SplitMix64: fast, statistically solid, and not meant to be secret.
-    long z = (rngState += 0x9E3779B97F4A7C15L);
-    z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-    z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-    return (z ^ (z >>> 31)) & Codec.MAX_SEQUENCE;
+    // Read each time. Processes restored from one memory snapshot (SnapStart, CRaC) would all repeat
+    // the output of a generator kept in memory.
+    return Codec.random().nextInt() & Codec.MAX_SEQUENCE;
   }
 
   /** Same as {@code new Entity()}. */
@@ -160,7 +168,7 @@ public final class Entity {
    * @throws EntityException if the clock is before the epoch or the timestamp space is exhausted
    */
   public long nextId() {
-    synchronized (this) {
+    synchronized (counter) {
       long ms = clock.getAsLong();
       if (ms < epoch) {
         throw new EntityException(
@@ -168,11 +176,11 @@ public final class Entity {
       }
       long timestamp = ms - epoch;
       long next;
-      if (timestamp > last) {
+      if (timestamp > counter.last) {
         next = nextStart();
       } else {
-        timestamp = last;
-        next = sequence + 1;
+        timestamp = counter.last;
+        next = counter.sequence + 1;
         if (next > Codec.MAX_SEQUENCE) {
           timestamp++;
           next = 0;
@@ -183,9 +191,9 @@ public final class Entity {
         throw new EntityException(
             EntityException.Code.EXHAUSTED, "timestamp space exhausted for this epoch");
       }
-      last = timestamp;
-      sequence = next;
-      return (last << (Codec.NODE_BITS + Codec.SEQUENCE_BITS)) | nodeBits | sequence;
+      counter.last = timestamp;
+      counter.sequence = next;
+      return (timestamp << (Codec.NODE_BITS + Codec.SEQUENCE_BITS)) | nodeBits | next;
     }
   }
 

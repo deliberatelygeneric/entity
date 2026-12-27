@@ -47,6 +47,8 @@ ids.generate("user")                 # => "user_09lnvBHUqFE"
 
 - The node comes from `node:`, else `ENTITY_NODE_ID`, else a random value. An invalid `ENTITY_NODE_ID` is an
   error on first use.
+- Generators in one process that share a node share a counter too, so they never repeat each other's IDs, unless one has
+  its own `clock` or `sequence_start`. Each Ractor has its own counters.
 - **Forking servers** (Puma, Unicorn): each worker picks its own random node after the fork. A node set explicitly or
   through `ENTITY_NODE_ID` is shared by every worker, so leave it unset or create a generator per worker. See
   [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)

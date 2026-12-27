@@ -32,6 +32,11 @@
 #include <thread>
 #include <type_traits>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "harness.hpp"
 #include "json.hpp"
 
@@ -400,6 +405,64 @@ TEST(generators_sharing_a_node_rarely_collide) {
   for (int i = 0; i < 4096 * 5; ++i) same += a.next_id() == b.next_id();
   CHECK(same < 30);  // ~5 expected; without random starts all 20,480 would collide
 }
+
+TEST(generators_with_one_node_never_repeat_each_other) {
+  entity::Generator a(opts(7)), b(opts(7));
+  std::int64_t last = -1;
+  bool increasing = true;
+  for (int i = 0; i < 40000; ++i) {
+    const std::int64_t id = (i % 2 ? b : a).next_id();
+    increasing = increasing && id > last;
+    last = id;
+  }
+  CHECK(increasing);
+  // A generator with its own clock or start keeps to itself, so tests stay predictable.
+  for (int i = 0; i < 2; ++i) {
+    CHECK_EQ(entity::Generator(zero_start(opts(7, fixed(entity::DEFAULT_EPOCH)))).next_id(), 7 << 12);
+  }
+}
+
+TEST(threads_with_their_own_generators_never_share_an_id) {
+  std::vector<std::vector<std::int64_t>> found(8);
+  std::vector<std::thread> threads;
+  for (auto& ids : found) {
+    threads.emplace_back([&ids] {
+      entity::Generator g(opts(8));
+      for (int i = 0; i < 5000; ++i) ids.push_back(g.next_id());
+    });
+  }
+  for (auto& t : threads) t.join();
+  std::set<std::int64_t> all;
+  for (const auto& ids : found) all.insert(ids.begin(), ids.end());
+  CHECK_EQ(all.size(), std::size_t{40000});
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+// A forked process has the same memory, as does one restored from a snapshot.
+TEST(copied_processes_draw_different_starts) {
+  int same = 0;
+  for (int i = 0; i < 4; ++i) {
+    entity::Generator g(opts(1, stepping_clock()));
+    g.next_id();
+    std::int64_t ids[2] = {};
+    for (std::int64_t& id : ids) {
+      int fds[2];
+      if (pipe(fds) != 0) throw std::runtime_error("pipe failed");
+      const pid_t child = fork();
+      if (child == 0) {
+        const std::int64_t mine = g.next_id();
+        _exit(write(fds[1], &mine, sizeof mine) == sizeof mine ? 0 : 1);
+      }
+      CHECK(read(fds[0], &id, sizeof id) == sizeof id);
+      waitpid(child, nullptr, 0);
+      close(fds[0]);
+      close(fds[1]);
+    }
+    same += ids[0] == ids[1];
+  }
+  CHECK(same < 3);  // 1 in 4,096 each; without fresh randomness all 4 would match
+}
+#endif
 
 TEST(each_generator_has_its_own_random_stream) {
   entity::Generator a(opts(1, stepping_clock()));

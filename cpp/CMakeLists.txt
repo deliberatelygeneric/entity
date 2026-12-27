@@ -81,7 +81,8 @@ if(ENTITY_BUILD_TESTS)
     foreach(name a b)
       add_library(entity_shared_${name} SHARED tests/shared_library.cpp)
       target_link_libraries(entity_shared_${name} PRIVATE entity::entity)
-      target_compile_definitions(entity_shared_${name} PRIVATE LIBRARY_FUNCTION=generator_in_${name})
+      target_compile_definitions(entity_shared_${name} PRIVATE LIBRARY_FUNCTION=generator_in_${name}
+        LIBRARY_NEXT_ID=next_id_in_${name})
       set_target_properties(entity_shared_${name} PROPERTIES
         CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     endforeach()

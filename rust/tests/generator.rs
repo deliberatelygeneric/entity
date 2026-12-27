@@ -391,6 +391,40 @@ fn generators_sharing_a_node_rarely_collide() {
 }
 
 #[test]
+fn generators_with_one_node_never_repeat_each_other() {
+    let new = || Entity::builder().node(7).build().unwrap();
+    let pair = [new(), new()];
+    let ids: Vec<i64> = (0..40_000)
+        .map(|i| pair[i % 2].next_id().unwrap())
+        .collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    // A generator with its own clock or start keeps to itself, so tests stay predictable.
+    assert_eq!(
+        fixed(DEFAULT_EPOCH).next_id(),
+        fixed(DEFAULT_EPOCH).next_id()
+    );
+}
+
+#[test]
+fn threads_with_their_own_generators_never_share_an_id() {
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let g = Entity::builder().node(8).build().unwrap();
+            thread::spawn(move || {
+                (0..20_000)
+                    .map(|_| g.next_id().unwrap())
+                    .collect::<Vec<i64>>()
+            })
+        })
+        .collect();
+    let ids: HashSet<i64> = handles
+        .into_iter()
+        .flat_map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 160_000);
+}
+
+#[test]
 fn default_start_streams_are_independent_per_generator() {
     let (a, b) = (stepping(0), stepping(0));
     let sa: Vec<i64> = (0..64).map(|_| seq(a.next_id().unwrap())).collect();

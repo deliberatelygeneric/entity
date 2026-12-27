@@ -40,10 +40,12 @@ assert_eq!(test_ids.generate("acct")?, "acct_0000000HcC8");
 
 * `Entity` is `Send + Sync` and lock-free; generation never blocks.
 * The node comes from `.node(..)`, then `ENTITY_NODE_ID`, then a random value.
+* Generators in one process that share a node share a counter too, so they never
+  repeat each other's IDs. One with its own `.clock(..)` or `.sequence_start(..)` doesn't.
 * Each new millisecond starts its sequence at a random value (0-4095), so two
-  generators that share a node rarely collide (about 1 in 4,096 for one ID each in the same millisecond) and IDs do not
-  reveal how many were made per millisecond. `.sequence_start(..)` replaces the
-  source in tests (only the low 12 bits are used).
+  processes that share a node rarely collide (about 1 in 4,096 for one ID each in the
+  same millisecond) and IDs do not reveal how many were made per millisecond.
+  `.sequence_start(..)` replaces the source in tests (only the low 12 bits are used).
 * Only dependency: [`getrandom`](https://crates.io/crates/getrandom). No `unsafe`.
 * MSRV: Rust 1.70.
 

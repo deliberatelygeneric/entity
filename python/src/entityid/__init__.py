@@ -7,10 +7,8 @@
 
 from __future__ import annotations
 
-import functools
 import math
 import os
-import random as _random
 import re
 import secrets as _secrets
 import threading
@@ -18,7 +16,7 @@ import time
 import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, NoReturn, Optional, Tuple, Union
+from typing import Callable, Dict, NoReturn, Optional, Tuple, Union
 
 __all__ = [
     "ALPHABET",
@@ -271,11 +269,27 @@ def _node_from_env() -> Optional[int]:
 # --------------------------------------------------------------------------- #
 
 
-def _new_sequence_start() -> Callable[[], int]:
-    # Sequence starts are not secret, so a fast PRNG is fine. Seeding it from
-    # the OS keeps every generator's stream independent.
-    rng = _random.Random(_secrets.randbits(64))
-    return functools.partial(rng.getrandbits, SEQUENCE_BITS)
+def _random_start() -> int:
+    # Read from the OS each time. Processes restored from one memory snapshot
+    # would all repeat the output of a generator kept in memory.
+    return int.from_bytes(os.urandom(2), "big")
+
+
+class _Counter:
+    """The last timestamp and sequence issued for one node."""
+
+    __slots__ = ("lock", "last", "sequence")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.last = -1
+        self.sequence = 0
+
+
+# Generators in one process that share a node share its counter as well, so
+# they never repeat each other's IDs. Kept for good: a generator created later
+# must carry on from here.
+_counters: Dict[Tuple[int, int], _Counter] = {}
 
 
 def _system_clock() -> int:
@@ -304,8 +318,12 @@ class Entity:
     :param clock: Callable returning the current Unix time in milliseconds.
         Fractions are floored.
     :param sequence_start: Callable returning where the sequence starts in each
-        new millisecond (only the low 12 bits are used). Defaults to a fast
-        random generator seeded from the OS. Mainly useful in tests.
+        new millisecond (only the low 12 bits are used). Defaults to random
+        bytes from the OS. Mainly useful in tests.
+
+    Generators in one process with the same node and epoch share a counter, so
+    they never repeat each other's IDs. One with its own ``clock`` or
+    ``sequence_start`` doesn't.
     """
 
     __slots__ = (
@@ -313,11 +331,9 @@ class Entity:
         "epoch",
         "_clock",
         "_start",
-        "_last",
-        "_sequence",
-        "_lock",
+        "_counter",
+        "_shared",
         "_random_node",
-        "_random_start",
         "__weakref__",
     )
 
@@ -344,45 +360,46 @@ class Entity:
         self.node = node
         self.epoch = epoch
         self._clock = _system_clock if clock is None else _whole_milliseconds(clock)
-        self._random_start = sequence_start is None
-        self._start = sequence_start or _new_sequence_start()
-        self._last = -1
-        self._sequence = 0
-        self._lock = threading.Lock()
+        self._start = sequence_start or _random_start
+        self._shared = clock is None and sequence_start is None
+        self._counter = self._new_counter()
         _generators.add(self)
 
     def __reduce__(self) -> NoReturn:  # used by copy, deepcopy and pickle
         raise TypeError("a generator can't be copied: the copy would repeat its IDs")
 
+    def _new_counter(self) -> _Counter:
+        return _counters.setdefault((self.node, self.epoch), _Counter()) if self._shared else _Counter()
+
     def _after_fork(self) -> None:
-        # A forked child inherits its parent's random node and PRNG state, so
-        # without this every pre-forked worker would make the same IDs.
-        self._lock = threading.Lock()
+        # A forked child inherits its parent's random node, so without this
+        # every pre-forked worker would use the same one.
+        self._counter.lock = threading.Lock()  # another thread may have held it
         if self._random_node:
             self.node = _secrets.randbelow(MAX_NODE + 1)
-        if self._random_start:
-            self._start = _new_sequence_start()
+            self._counter = self._new_counter()
 
     def next_id(self) -> int:
         """Return the next raw 63-bit integer (ideal for a BIGINT primary key)."""
-        with self._lock:
+        counter = self._counter
+        with counter.lock:
             now = self._clock() - self.epoch
             if now < 0:
                 raise EntityError("clock is before the epoch", "clock_before_epoch")
-            if now > self._last:
+            if now > counter.last:
                 start = self._start()
                 if not isinstance(start, int):
                     raise EntityError(f"sequence_start returned {_show(start)}, not an integer", "invalid_value")
-                self._last = now
-                self._sequence = start & MAX_SEQUENCE
+                counter.last = now
+                counter.sequence = start & MAX_SEQUENCE
             else:
-                self._sequence += 1
-                if self._sequence > MAX_SEQUENCE:
-                    self._last += 1
-                    self._sequence = 0
-            if self._last > MAX_TIMESTAMP:
+                counter.sequence += 1
+                if counter.sequence > MAX_SEQUENCE:
+                    counter.last += 1
+                    counter.sequence = 0
+            if counter.last > MAX_TIMESTAMP:
                 raise EntityError("timestamp space exhausted for this epoch", "exhausted")
-            return (self._last << 22) | (self.node << 12) | self._sequence
+            return (counter.last << 22) | (self.node << 12) | counter.sequence
 
     def generate(self, prefix: str) -> str:
         """Return a new ID such as ``user_0JEZkG9znAe``."""
@@ -472,6 +489,8 @@ def first_id_at(when: Union[datetime, int]) -> int:
 def _reinit_after_fork() -> None:
     global _default_lock
     _default_lock = threading.Lock()  # another thread may have held it
+    for counter in _counters.values():
+        counter.lock = threading.Lock()
     for g in list(_generators):
         g._after_fork()
 

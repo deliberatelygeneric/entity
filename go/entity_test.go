@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -494,6 +495,70 @@ func TestGeneratorsSharingANodeRarelyCollide(t *testing.T) {
 	// About 5 are expected; without random starts all 20,480 would collide.
 	if same >= 30 {
 		t.Fatalf("%d collisions", same)
+	}
+}
+
+func TestGeneratorsWithOneNodeNeverRepeatEachOther(t *testing.T) {
+	pair := []*Generator{mustNew(t, WithNode(7)), mustNew(t, WithNode(7))}
+	last := int64(-1)
+	for i := 0; i < 40000; i++ {
+		id, err := pair[i%2].NextID()
+		if err != nil || id <= last {
+			t.Fatalf("ID %d: %d after %d (%v)", i, id, last, err)
+		}
+		last = id
+	}
+	// A generator with its own clock or start keeps to itself, so tests stay predictable.
+	for i := 0; i < 2; i++ {
+		g := mustNew(t, WithNode(7), WithClock(func() int64 { return DefaultEpoch }), WithSequenceStart(func() int { return 0 }))
+		if id, _ := g.NextID(); id != 7<<12 {
+			t.Fatalf("got %d", id)
+		}
+	}
+}
+
+func TestGoroutinesWithTheirOwnGeneratorsNeverShareAnID(t *testing.T) {
+	var seen sync.Map
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		g := mustNew(t, WithNode(8))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 5000; j++ {
+				id, _ := g.NextID()
+				if _, repeated := seen.LoadOrStore(id, true); repeated {
+					t.Errorf("%d repeated", id)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+type constantReader byte
+
+func (c constantReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(c)
+	}
+	return len(p), nil
+}
+
+func TestEveryMillisecondReadsFreshRandomBytes(t *testing.T) {
+	// State kept in memory would be repeated by every process restored from one snapshot.
+	g := mustNew(t, WithNode(1), WithClock(stepping()))
+	if _, err := g.NextID(); err != nil {
+		t.Fatal(err)
+	}
+	saved := rand.Reader
+	defer func() { rand.Reader = saved }()
+	rand.Reader = constantReader(0xAA)
+	for i := 0; i < 3; i++ {
+		if id, err := g.NextID(); err != nil || id&MaxSequence != 0xAAA {
+			t.Fatalf("got %#x, %v", id&MaxSequence, err)
+		}
 	}
 }
 

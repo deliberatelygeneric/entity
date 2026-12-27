@@ -246,6 +246,47 @@ class EntityTest {
   }
 
   @Test
+  void generatorsWithOneNodeNeverRepeatEachOther() {
+    Entity[] pair = {
+      Entity.builder().node(7).build(), Entity.builder().node(7).build(),
+    };
+    long last = -1;
+    for (int i = 0; i < 40_000; i++) {
+      long id = pair[i % 2].nextId();
+      assertTrue(id > last, "ID " + i);
+      last = id;
+    }
+    // A generator with its own clock or start keeps to itself, so tests stay predictable.
+    for (int i = 0; i < 2; i++) {
+      Entity own =
+          Entity.builder().node(7).clock(fixed(DEFAULT_EPOCH)).sequenceStart(ZERO).build();
+      assertEquals(7 << 12, own.nextId());
+    }
+  }
+
+  @Test
+  void threadsWithTheirOwnGeneratorsNeverShareAnId() throws InterruptedException {
+    Set<Long> ids = ConcurrentHashMap.newKeySet();
+    List<Thread> threads = new ArrayList<>();
+    for (int i = 0; i < 8; i++) {
+      Entity g = Entity.builder().node(8).build();
+      Thread t =
+          new Thread(
+              () -> {
+                for (int j = 0; j < 5000; j++) {
+                  ids.add(g.nextId());
+                }
+              });
+      threads.add(t);
+      t.start();
+    }
+    for (Thread t : threads) {
+      t.join();
+    }
+    assertEquals(40_000, ids.size());
+  }
+
+  @Test
   void eachGeneratorHasItsOwnRandomStream() {
     Entity a = Entity.builder().node(1).clock(steppingClock()).build();
     Entity b = Entity.builder().node(1).clock(steppingClock()).build();

@@ -43,6 +43,8 @@ ids.Generate("user");                       // "user_09lnvBHUqFE"
 
 - The node comes from `Node`, else `ENTITY_NODE_ID`, else a random value. An invalid `ENTITY_NODE_ID` is an
   error on first use. See [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
+- Generators in one process that share a node share a counter too, so they never repeat each other's IDs, unless one has
+  its own `Clock` or `SequenceStart`.
 - Failures throw `EntityException` (an `ArgumentException`) with a `Code`. Messages never contain the ID being parsed.
 - For an ID you were sent, use `Decode` or `TryDecode`. `IsValid` accepts normal and secret IDs: check `IsSecret` where only one kind is allowed.
 - `FirstIdAt` takes a `DateTimeOffset`. A `DateTime` converts implicitly, and .NET treats one of unspecified kind as

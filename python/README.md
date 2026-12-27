@@ -36,6 +36,8 @@ ids.generate("user")                     # "user_09lnvBHUqFE"
 
 - The node comes from `node=`, else `ENTITY_NODE_ID`, else a random value. An invalid `ENTITY_NODE_ID` is an error on
   first use.
+- Generators in one process that share a node share a counter too, so they never repeat each other's IDs, unless one has
+  its own `clock` or `sequence_start`.
 - **Servers with several workers** (Gunicorn, Uvicorn, uWSGI, Celery): each worker picks its own random node, also after
   a fork. A node set explicitly or through `ENTITY_NODE_ID` is shared by every worker, so leave it unset or create a
   generator per worker. See

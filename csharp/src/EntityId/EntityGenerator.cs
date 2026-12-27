@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 
@@ -17,8 +17,8 @@ public sealed class EntityGeneratorOptions
     public Func<long>? Clock { get; init; }
 
     /// <summary>
-    /// Returns where the sequence starts in each new millisecond; only the low 12 bits are used. Defaults to a
-    /// fast random source seeded once per generator. Mainly for tests, for example <c>() => 0</c>.
+    /// Returns where the sequence starts in each new millisecond; only the low 12 bits are used. Defaults to
+    /// secure random bits. Mainly for tests, for example <c>() => 0</c>.
     /// </summary>
     public Func<int>? SequenceStart { get; init; }
 }
@@ -26,18 +26,29 @@ public sealed class EntityGeneratorOptions
 /// <summary>
 /// A thread-safe Entity ID generator. Share one per process, for example as a singleton service. It never
 /// blocks: if a millisecond runs out of sequence numbers or the clock moves back, it borrows the next one.
+/// Generators in one process with the same node and epoch share a counter, so they never repeat each other's
+/// IDs, unless one has its own clock or sequence start.
 /// </summary>
 public sealed class EntityGenerator
 {
     private const long MaxEpoch = long.MaxValue - Codec.MaxTimestamp; // keeps epoch + timestamp in range
 
-    private readonly Lock _lock = new();
+    /// <summary>The last timestamp and sequence issued for one node.</summary>
+    private sealed class Counter
+    {
+        public readonly Lock Lock = new();
+        public long Last = -1;
+        public int Sequence;
+    }
+
+    // Generators that share a node share its counter as well, so they never repeat each other's IDs. Entries
+    // stay for good: a generator created later must carry on from where the last one stopped.
+    private static readonly ConcurrentDictionary<(int Node, long Epoch), Counter> Counters = new();
+
+    private readonly Counter _counter;
     private readonly Func<long>? _clock;
     private readonly Func<int>? _start;
     private readonly long _nodeBits;
-    private long _last = -1;
-    private int _sequence;
-    private ulong _rng; // SplitMix64 state for the default sequence start
 
     /// <summary>Creates a generator.</summary>
     /// <exception cref="EntityException">The node, epoch or <c>ENTITY_NODE_ID</c> is invalid.</exception>
@@ -57,12 +68,10 @@ public sealed class EntityGenerator
         _nodeBits = (long)Node << Codec.SequenceBits;
         _clock = options.Clock;
         _start = options.SequenceStart;
-        if (_start is null)
-        {
-            Span<byte> seed = stackalloc byte[8];
-            RandomNumberGenerator.Fill(seed);
-            _rng = BinaryPrimitives.ReadUInt64LittleEndian(seed);
-        }
+        // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+        _counter = _clock is null && _start is null
+            ? Counters.GetOrAdd((Node, Epoch), static _ => new Counter())
+            : new Counter();
     }
 
     /// <summary>This generator's node (0-1023).</summary>
@@ -92,20 +101,20 @@ public sealed class EntityGenerator
     /// <exception cref="EntityException">The clock is before the epoch, or the timestamp space is exhausted.</exception>
     public long NextId()
     {
-        lock (_lock)
+        lock (_counter.Lock)
         {
             long ms = _clock is null ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : _clock();
             if (ms < Epoch) throw new EntityException(EntityErrorCode.ClockBeforeEpoch, "clock is before the epoch");
             long timestamp = ms - Epoch;
             int sequence;
-            if (timestamp > _last)
+            if (timestamp > _counter.Last)
             {
                 sequence = NextStart() & Codec.MaxSequence;
             }
             else
             {
-                timestamp = _last;
-                sequence = _sequence + 1;
+                timestamp = _counter.Last;
+                sequence = _counter.Sequence + 1;
                 if (sequence > Codec.MaxSequence)
                 {
                     timestamp++;
@@ -117,21 +126,15 @@ public sealed class EntityGenerator
             {
                 throw new EntityException(EntityErrorCode.Exhausted, "timestamp space exhausted for this epoch");
             }
-            _last = timestamp;
-            _sequence = sequence;
+            _counter.Last = timestamp;
+            _counter.Sequence = sequence;
             return (timestamp << Codec.TimestampShift) | _nodeBits | (long)sequence;
         }
     }
 
-    private int NextStart()
-    {
-        if (_start is not null) return _start();
-        // SplitMix64: fast and well mixed. Sequence starts are not secret.
-        ulong z = _rng += 0x9E3779B97F4A7C15;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
-        return (int)((z ^ (z >> 31)) & Codec.MaxSequence);
-    }
+    // Random bits are read each time. Processes restored from one memory snapshot (such as SnapStart) would all
+    // repeat the output of a generator kept in memory.
+    private int NextStart() => _start?.Invoke() ?? RandomNumberGenerator.GetInt32(Codec.MaxSequence + 1);
 
     /// <summary>Returns a new ID such as <c>user_0JEZkG9znAe</c>.</summary>
     /// <exception cref="EntityException">The prefix is invalid, or as <see cref="NextId"/>.</exception>

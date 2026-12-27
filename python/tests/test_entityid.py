@@ -226,6 +226,36 @@ def test_generators_sharing_a_node_rarely_collide():
     assert same < 30  # ~5 expected; without random starts all 20,480 would collide
 
 
+def test_generators_with_one_node_never_repeat_each_other():
+    a, b = Entity(node=7), Entity(node=7)
+    ids = [g.next_id() for _ in range(20_000) for g in (a, b)]
+    assert ids == sorted(set(ids))
+    # A generator with its own clock or start keeps to itself, so tests stay predictable.
+    fixed_ids = [Entity(node=7, clock=fixed(DEFAULT_EPOCH), sequence_start=zero).next_id() for _ in range(2)]
+    assert fixed_ids == [7 << 12] * 2
+
+
+def test_threads_with_their_own_generators_never_share_an_id():
+    found = []
+    threads = [
+        threading.Thread(target=lambda: found.append([g.next_id() for _ in range(5000)]))
+        for g in (Entity(node=8) for _ in range(8))
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({id for ids in found for id in ids}) == 40_000
+
+
+def test_every_millisecond_reads_fresh_random_bytes(monkeypatch):
+    # State kept in memory would be repeated by every process restored from one snapshot.
+    g = Entity(node=1, clock=stepping_clock())
+    g.next_id()
+    monkeypatch.setattr(os, "urandom", lambda n: b"\x0a\xbc"[:n])
+    assert [g.next_id() & 4095 for _ in range(3)] == [0xABC] * 3
+
+
 def test_each_generator_has_its_own_random_stream():
     a = Entity(node=1, clock=stepping_clock())
     b = Entity(node=1, clock=stepping_clock())

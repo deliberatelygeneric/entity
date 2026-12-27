@@ -86,9 +86,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The base62 alphabet, in ASCII order so string order equals numeric order.
@@ -494,42 +495,44 @@ pub fn first_id_at(unix_ms: i64) -> Result<i64, Error> {
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 type StartFn = Box<dyn Fn() -> u32 + Send + Sync>;
 
-const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
-
 /// Where the sequence starts in each new millisecond.
 enum SequenceStart {
-    /// SplitMix64 over a per-generator atomic counter, seeded from the OS.
-    /// Lock-free, fast, and independent per generator. Sequence starts are
-    /// not secret, so a non-cryptographic generator is enough.
-    Random(AtomicU64),
+    /// Read from the OS each time. Processes restored from one memory snapshot
+    /// would all repeat the output of a generator kept in memory.
+    Random,
     /// A user-supplied source (mainly for tests).
     Custom(StartFn),
 }
 
 impl SequenceStart {
-    fn random() -> SequenceStart {
-        let mut seed = [0u8; 8];
-        fill_random(&mut seed);
-        SequenceStart::Random(AtomicU64::new(u64::from_le_bytes(seed)))
-    }
-
     #[inline]
     fn draw(&self) -> i64 {
         let start = match self {
-            SequenceStart::Random(state) => {
-                let mut z = state
-                    .fetch_add(GOLDEN_GAMMA, Ordering::Relaxed)
-                    .wrapping_add(GOLDEN_GAMMA);
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                z ^= z >> 31;
-                // The top bits are the best mixed.
-                (z >> 52) as u32
+            SequenceStart::Random => {
+                let mut bytes = [0u8; 4];
+                fill_random(&mut bytes);
+                u32::from_le_bytes(bytes)
             }
             SequenceStart::Custom(f) => f(),
         };
         i64::from(start & u32::from(MAX_SEQUENCE))
     }
+}
+
+/// `(last_timestamp << 12) | sequence` of the last ID issued for one node, or `-1`.
+type Counter = Arc<AtomicI64>;
+
+fn new_counter() -> Counter {
+    Arc::new(AtomicI64::new(-1))
+}
+
+/// The counter for a node and epoch. Generators that share a node share its
+/// counter as well, so they never repeat each other's IDs. Entries stay for
+/// good: a generator created later must carry on from where the last one stopped.
+fn shared_counter(node: u16, epoch: i64) -> Counter {
+    static COUNTERS: Mutex<BTreeMap<(u16, i64), Counter>> = Mutex::new(BTreeMap::new());
+    let mut counters = COUNTERS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(counters.entry((node, epoch)).or_insert_with(new_counter))
 }
 
 /// A thread-safe, lock-free Entity ID generator.
@@ -556,8 +559,7 @@ pub struct Entity {
     epoch: i64,
     clock: Option<Clock>,
     start: SequenceStart,
-    /// `(last_timestamp << 12) | sequence` of the last issued ID, or `-1`.
-    state: AtomicI64,
+    state: Counter,
 }
 
 impl fmt::Debug for Entity {
@@ -626,9 +628,8 @@ impl EntityBuilder {
     /// millisecond. Only the low 12 bits are used.
     ///
     /// It is called exactly once each time the clock moves on to a new
-    /// millisecond, and never otherwise. The default is a fast random
-    /// generator (SplitMix64) seeded from the OS for each generator. This is
-    /// mainly useful in tests, to make IDs reproducible.
+    /// millisecond, and never otherwise. The default is random bytes from the
+    /// OS. This is mainly useful in tests, to make IDs reproducible.
     ///
     /// Under heavy contention from several threads, a drawn start can be
     /// discarded when another thread wins the race to the new millisecond.
@@ -674,15 +675,21 @@ impl EntityBuilder {
         if !(0..=MAX_EPOCH).contains(&self.epoch) {
             return Err(Error::InvalidEpoch(self.epoch));
         }
+        // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+        let state = if self.clock.is_none() && self.start.is_none() {
+            shared_counter(node, self.epoch)
+        } else {
+            new_counter()
+        };
         Ok(Entity {
             node,
             epoch: self.epoch,
             clock: self.clock,
             start: match self.start {
                 Some(f) => SequenceStart::Custom(f),
-                None => SequenceStart::random(),
+                None => SequenceStart::Random,
             },
-            state: AtomicI64::new(-1),
+            state,
         })
     }
 }

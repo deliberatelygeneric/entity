@@ -320,9 +320,9 @@ The two kinds are told apart by body length alone.
 
 ## 6. Generation algorithm
 
-Each generator holds `node`, `epoch`, `last` (initially `-1`), `sequence` and a
-sequence-start source `start()` (see below). Generation MUST be atomic per
-generator:
+Each generator has a `node`, an `epoch`, a sequence-start source `start()` and a
+counter: `last` (initially `-1`) and `sequence`. Generation MUST be atomic per
+counter:
 
 ```
 now = clock_unix_ms() - epoch
@@ -334,36 +334,42 @@ if last >= 2^41:       error (timestamp space exhausted)
 return (last << 22) | (node << 12) | sequence
 ```
 
+- **Shared counters.** Generators in one process with the same `node` and `epoch`
+  MUST use the same counter, so they never repeat each other's IDs. A counter MUST
+  outlive the generators that use it: one created later carries on from there. A
+  generator with a custom clock or `start()` has a counter of its own, so tests stay
+  predictable. Where threads can't share memory (Ractors, worker threads), each one
+  counts as a process.
 - **Random sequence start.** Whenever the clock moves on to a new millisecond,
   the sequence starts at a random value from 0–4095 instead of 0. Two
-  generators that share a node number then collide only if they also draw the
+  processes that share a node number then collide only if they also draw the
   same start in the same millisecond, about 1 in 4,096 instead of always. That
   is for one ID each: if both make `k` IDs in the millisecond, their ranges
   overlap with a probability of up to `(2k − 1) / 4096`. It also stops outsiders reading how many IDs were made in each millisecond.
 - **Borrowed milliseconds start at 0.** When the sequence overflows, the next
   millisecond is borrowed and starts at 0, so peak throughput stays at 4,096
-  IDs per millisecond per generator.
+  IDs per millisecond per counter.
 - **`start()`** is called exactly once each time `now > last`, and never
-  otherwise. Only its low 12 bits are used. It SHOULD be a fast
-  non-cryptographic generator (for example SplitMix64, xorshift or PCG) seeded
-  once per generator from the secure random source. It need not be
-  cryptographic, because sequence values are not secret, but each generator
-  MUST be seeded independently. Implementations MUST let tests replace it, so
-  the shared vectors are reproducible.
+  otherwise. Only its low 12 bits are used. By default it MUST read the secure
+  random source each time. Sequence values aren't secret, but processes copied
+  from one memory image (a fork, or a snapshot such as Lambda SnapStart) would all
+  repeat the output of a generator kept in memory. It runs at most once per
+  millisecond, so the cost stays small. Implementations MUST let tests replace it,
+  so the shared vectors are reproducible.
 - **Forked processes.** Where pre-forking servers are common (Python, Ruby, PHP), a
-  forked child SHOULD re-draw a random node and re-seed `start()`, so workers
-  don't inherit identical generators. Nodes set explicitly stay as they are.
+  forked child SHOULD re-draw a random node, so workers don't all inherit the same
+  one. Nodes set explicitly stay as they are.
 - **Copied memory.** Random bytes for secrets MUST NOT be fetched ahead and kept
   for later IDs: processes started from one snapshot would share them. A
   generator SHOULD NOT be copyable where the language makes that easy.
 - **Never blocks.** On sequence overflow, or if the wall clock moves backwards,
   the generator borrows the next millisecond instead of sleeping. Under
-  sustained load above about 4 million IDs per second per generator, timestamps
+  sustained load above about 4 million IDs per second per counter, timestamps
   can therefore run slightly ahead of the wall clock. They catch up once load
   drops.
-- **Strictly monotonic** per generator, so a generator never repeats an ID. Two
-  generators with the same node, including one process before and after a
-  restart, have no such guarantee.
+- **Strictly monotonic** per counter, so a process never repeats an ID. Two
+  processes with the same node, including one before and after a restart, have no
+  such guarantee.
 - The clock is read exactly once per ID.
 - After a timestamp-exhausted error, an implementation MAY either keep `last`
   advanced or leave its state unchanged. Either way, it MUST NOT return an ID
@@ -381,7 +387,14 @@ In order of precedence:
 
 The random default, together with the random sequence start (§6), makes
 collisions rare but not impossible. Large or busy fleets SHOULD give every
-running generator its own node number, which rules out collisions between them.
+running process its own node number, which rules out collisions between them.
+
+**One counter for everyone.** A database can make IDs for all processes at once. It
+fills the node and sequence bits together with the low 22 bits of a single sequence,
+as `entity_next_id` in [`postgres/`](postgres/) does. Those IDs are unique among
+themselves whatever the number of processes, and `parse` still reads them, but their
+`node` doesn't name a process. They SHOULD NOT be mixed with generated IDs in one
+table.
 
 ## 8. API surface
 
@@ -450,4 +463,5 @@ An implementation conforms when its test suite:
 2. and tests sequence overflow without blocking, monotonic and sorted output,
    concurrent uniqueness, clock-before-epoch, exhaustion, invalid node, epoch
    and `ENTITY_NODE_ID` values, secret shape and character uniformity, and a
-   custom epoch.
+   custom epoch, and that two generators with the same node never repeat each
+   other's IDs.
