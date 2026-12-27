@@ -54,6 +54,34 @@ final class EntityId
         return Codec::format($prefix, $value);
     }
 
+    /**
+     * The integer inside an ID of the type $prefix: the inverse of encode().
+     *
+     * Use it for an ID you were sent. Another type, a malformed ID and a secret
+     * ID all throw with ErrorCode::InvalidId, so each integer has exactly one
+     * accepted text. $prefix is hidden from stack traces too, because with the
+     * arguments swapped it is the ID.
+     */
+    public static function decode(#[\SensitiveParameter] string $prefix, #[\SensitiveParameter] string $id): int
+    {
+        if (!Codec::isValidPrefix($prefix)) {
+            throw new EntityException('invalid prefix, expected decode(prefix, id)', ErrorCode::InvalidPrefix);
+        }
+        $decoded = Codec::decode($id);
+        if (is_string($decoded)) {
+            throw new EntityException($decoded, ErrorCode::InvalidId);
+        }
+        [$found, $value, $secret] = $decoded;
+        if ($found !== $prefix) {
+            throw new EntityException('ID has a different prefix', ErrorCode::InvalidId);
+        }
+        if ($secret) {
+            throw new EntityException('expected a normal ID, got a secret ID', ErrorCode::InvalidId);
+        }
+
+        return $value;
+    }
+
     /** Decodes an ID using the default epoch. */
     public static function parse(#[\SensitiveParameter] string $id): Parsed
     {

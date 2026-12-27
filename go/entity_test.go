@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -27,7 +28,13 @@ type vectorFile struct {
 	} `json:"valid"`
 	Invalid         []string `json:"invalid"`
 	InvalidPrefixes []string `json:"invalid_prefixes"`
-	Base62          []struct {
+	DecodeErrors    []struct {
+		Reason string `json:"reason"`
+		Prefix string `json:"prefix"`
+		ID     string `json:"id"`
+		Error  string `json:"error"`
+	} `json:"decode_errors"`
+	Base62 []struct {
 		Value   string `json:"value"`
 		Encoded string `json:"encoded"`
 	} `json:"base62"`
@@ -122,6 +129,30 @@ func TestValidVectors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDecodeVectors(t *testing.T) {
+	vectors := loadVectors(t)
+	for _, v := range vectors.Valid {
+		if v.Secret {
+			continue
+		}
+		if n, err := Decode(v.Prefix, v.ID); err != nil || n != mustInt(t, v.Value) {
+			t.Errorf("Decode(%q, %q) = %d, %v; want %s", v.Prefix, v.ID, n, err, v.Value)
+		}
+	}
+	if len(vectors.DecodeErrors) == 0 {
+		t.Fatal("no decode_errors vectors")
+	}
+	for _, v := range vectors.DecodeErrors {
+		n, err := Decode(v.Prefix, v.ID)
+		// Only one of the two: a caller can tell its own mistake from a bad ID.
+		if errors.Is(err, ErrInvalidID) != (v.Error == "invalid_id") || errors.Is(err, ErrInvalidPrefix) != (v.Error == "invalid_prefix") {
+			t.Errorf("%s: err = %v, want %s", v.Reason, err, v.Error)
+		} else if strings.Contains(err.Error(), "0JEZkG9znA") || n != 0 {
+			t.Errorf("%s: Decode leaks the ID: %d, %v", v.Reason, n, err)
+		}
 	}
 }
 
@@ -464,6 +495,70 @@ func TestGeneratorsSharingANodeRarelyCollide(t *testing.T) {
 	// About 5 are expected; without random starts all 20,480 would collide.
 	if same >= 30 {
 		t.Fatalf("%d collisions", same)
+	}
+}
+
+func TestGeneratorsWithOneNodeNeverRepeatEachOther(t *testing.T) {
+	pair := []*Generator{mustNew(t, WithNode(7)), mustNew(t, WithNode(7))}
+	last := int64(-1)
+	for i := 0; i < 40000; i++ {
+		id, err := pair[i%2].NextID()
+		if err != nil || id <= last {
+			t.Fatalf("ID %d: %d after %d (%v)", i, id, last, err)
+		}
+		last = id
+	}
+	// A generator with its own clock or start keeps to itself, so tests stay predictable.
+	for i := 0; i < 2; i++ {
+		g := mustNew(t, WithNode(7), WithClock(func() int64 { return DefaultEpoch }), WithSequenceStart(func() int { return 0 }))
+		if id, _ := g.NextID(); id != 7<<12 {
+			t.Fatalf("got %d", id)
+		}
+	}
+}
+
+func TestGoroutinesWithTheirOwnGeneratorsNeverShareAnID(t *testing.T) {
+	var seen sync.Map
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		g := mustNew(t, WithNode(8))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 5000; j++ {
+				id, _ := g.NextID()
+				if _, repeated := seen.LoadOrStore(id, true); repeated {
+					t.Errorf("%d repeated", id)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+type constantReader byte
+
+func (c constantReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(c)
+	}
+	return len(p), nil
+}
+
+func TestEveryMillisecondReadsFreshRandomBytes(t *testing.T) {
+	// State kept in memory would be repeated by every process restored from one snapshot.
+	g := mustNew(t, WithNode(1), WithClock(stepping()))
+	if _, err := g.NextID(); err != nil {
+		t.Fatal(err)
+	}
+	saved := rand.Reader
+	defer func() { rand.Reader = saved }()
+	rand.Reader = constantReader(0xAA)
+	for i := 0; i < 3; i++ {
+		if id, err := g.NextID(); err != nil || id&MaxSequence != 0xAAA {
+			t.Fatalf("got %#x, %v", id&MaxSequence, err)
+		}
 	}
 }
 

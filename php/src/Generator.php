@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace DeliberatelyGeneric\Entity;
 
-use Random\Engine\Xoshiro256StarStar;
-use Random\Randomizer;
-
 /**
  * An Entity ID generator. Share one per process. It never blocks: if a
  * millisecond runs out of sequence numbers or the clock moves back, it borrows
- * the next one.
+ * the next one. Generators in one process with the same node and epoch share a
+ * counter, so they never repeat each other's IDs, unless one has its own clock
+ * or sequence start.
  *
  * After a fork (pcntl_fork) the child picks a new random node and sequence
  * start. A node set explicitly, or through ENTITY_NODE_ID, stays the same.
@@ -19,10 +18,8 @@ final class Generator
 {
     private int $node;
     private readonly bool $randomNode;
-    private Randomizer $random;
+    private Counter $counter;
     private int $pid;
-    private int $last = -1;
-    private int $sequence = 0;
 
     /**
      * @param int|null $node 0-1023. Defaults to ENTITY_NODE_ID, else a random value.
@@ -73,13 +70,13 @@ final class Generator
         }
         $now -= $this->epoch;
 
-        $last = $this->last;
+        $last = $this->counter->last;
         if ($now > $last) {
             $last = $now;
             $sequence = Codec::MAX_SEQUENCE & ($this->sequenceStart === null
-                ? $this->random->getInt(0, Codec::MAX_SEQUENCE)
+                ? random_int(0, Codec::MAX_SEQUENCE)
                 : self::whole(($this->sequenceStart)(), 'sequenceStart'));
-        } elseif (($sequence = $this->sequence + 1) > Codec::MAX_SEQUENCE) {
+        } elseif (($sequence = $this->counter->sequence + 1) > Codec::MAX_SEQUENCE) {
             $last++;
             $sequence = 0;
         }
@@ -87,8 +84,8 @@ final class Generator
         if ($last > Codec::MAX_TIMESTAMP) {
             throw new EntityException('timestamp space exhausted for this epoch', ErrorCode::Exhausted);
         }
-        $this->last = $last;
-        $this->sequence = $sequence;
+        $this->counter->last = $last;
+        $this->counter->sequence = $sequence;
 
         return ($last << 22) | ($this->node << 12) | $sequence;
     }
@@ -145,8 +142,12 @@ final class Generator
         if ($this->randomNode) {
             $this->node = random_int(0, EntityId::MAX_NODE);
         }
-        // Sequence starts are not secret, so a fast generator is fine. It seeds itself from the secure source.
-        $this->random = new Randomizer(new Xoshiro256StarStar());
+        if ($this->randomNode || !isset($this->counter)) {
+            // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+            $this->counter = $this->clock === null && $this->sequenceStart === null
+                ? Counter::shared($this->node, $this->epoch)
+                : new Counter();
+        }
         $this->pid = getmypid(); // last, so a failure above is retried
     }
 

@@ -61,6 +61,20 @@ final class VectorsTest extends TestCase
         }
     }
 
+    public function testDecode(): void
+    {
+        foreach (self::vectors('valid') as $v) {
+            if (!$v['secret']) {
+                self::assertSame($v['value'], (string) EntityId::decode($v['prefix'], $v['id']));
+            }
+        }
+        foreach (self::vectors('decode_errors') as $v) {
+            $error = self::error(fn() => EntityId::decode($v['prefix'], $v['id']));
+            self::assertSame($v['error'] === 'invalid_prefix' ? ErrorCode::InvalidPrefix : ErrorCode::InvalidId, $error->error, $v['reason']);
+            self::assertStringNotContainsString('0JEZkG9znA', (string) $error);
+        }
+    }
+
     public function testInvalid(): void
     {
         foreach (self::vectors('invalid') as $id) {

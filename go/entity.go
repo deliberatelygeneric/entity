@@ -219,6 +219,29 @@ func Encode(prefix string, value int64) (string, error) {
 	return build(prefix, value, 0)
 }
 
+// Decode returns the integer inside an ID of the type prefix: the inverse of
+// Encode. Use it for an ID you were sent. Another type, a malformed ID and a
+// secret ID are all ErrInvalidID, so each integer has exactly one accepted
+// text. ErrInvalidPrefix is only about the prefix argument.
+func Decode(prefix, id string) (int64, error) {
+	if !validPrefix(prefix) {
+		// Not echoed: with the arguments swapped, this is the ID.
+		return 0, fmt.Errorf("%w: expected Decode(prefix, id)", ErrInvalidPrefix)
+	}
+	p, err := parse(id, DefaultEpoch)
+	switch {
+	case errors.Is(err, ErrInvalidPrefix):
+		return 0, fmt.Errorf("%w: invalid prefix in ID", ErrInvalidID)
+	case err != nil:
+		return 0, err
+	case p.Prefix != prefix:
+		return 0, fmt.Errorf("%w: different prefix", ErrInvalidID)
+	case p.Secret:
+		return 0, fmt.Errorf("%w: expected a normal ID, got a secret ID", ErrInvalidID)
+	}
+	return p.Value, nil
+}
+
 func parse(id string, epoch int64) (Parsed, error) {
 	sep := strings.LastIndexByte(id, '_')
 	if sep < 0 {
@@ -303,10 +326,28 @@ type Generator struct {
 	// start, if non-nil, replaces the built-in sequence-start source.
 	start func() int
 
+	*counter
+}
+
+// counter is the last timestamp and sequence issued for one node.
+type counter struct {
 	mu       sync.Mutex
 	last     int64
 	sequence int64
-	rng      uint64 // SplitMix64 state for the default sequence start
+	random   [2]byte // here only so that reading random bytes doesn't allocate
+}
+
+// counters holds a *counter for each node and epoch in use. Generators that
+// share a node share its counter as well, so they never repeat each other's
+// IDs. Entries stay for good: a generator created later must carry on from
+// where the last one stopped.
+var counters sync.Map
+
+type counterKey struct{ node, epoch int64 }
+
+func sharedCounter(node, epoch int64) *counter {
+	c, _ := counters.LoadOrStore(counterKey{node, epoch}, &counter{last: -1})
+	return c.(*counter)
 }
 
 // Option configures a Generator.
@@ -361,8 +402,7 @@ func WithClock(clock func() int64) Option {
 // each time the clock moves on to a new millisecond, mainly for tests (use
 // func() int { return 0 } for predictable IDs). It is called exactly once per
 // new millisecond, under the generator's lock, and only its low 12 bits are
-// used. A nil function selects the default: a fast non-cryptographic PRNG
-// seeded independently for each generator from crypto/rand.
+// used. A nil function selects the default, crypto/rand.
 func WithSequenceStart(start func() int) Option {
 	return func(c *config) error {
 		c.start = start
@@ -427,16 +467,14 @@ func New(opts ...Option) (*Generator, error) {
 		}
 		c.node = n
 	}
-	if c.clock == nil {
-		c.clock = systemClock
+	g := &Generator{node: int64(c.node), epoch: c.epoch, clock: c.clock, start: c.start}
+	if c.clock == nil && c.start == nil {
+		g.counter = sharedCounter(g.node, g.epoch)
+	} else {
+		g.counter = &counter{last: -1} // its own, so tests stay predictable
 	}
-	g := &Generator{node: int64(c.node), epoch: c.epoch, clock: c.clock, start: c.start, last: -1}
-	if c.start == nil {
-		var seed [8]byte
-		if _, err := rand.Read(seed[:]); err != nil {
-			return nil, fmt.Errorf("entity: reading random bytes: %w", err)
-		}
-		g.rng = binary.LittleEndian.Uint64(seed[:])
+	if g.clock == nil {
+		g.clock = systemClock
 	}
 	return g, nil
 }
@@ -462,7 +500,11 @@ func (g *Generator) NextID() (int64, error) {
 		if now > MaxTimestamp {
 			return 0, ErrExhausted
 		}
-		last, sequence = now, g.nextStart()
+		start, err := g.nextStart()
+		if err != nil {
+			return 0, err
+		}
+		last, sequence = now, start
 	} else if sequence > MaxSequence {
 		last, sequence = last+1, 0
 	}
@@ -476,16 +518,16 @@ func (g *Generator) NextID() (int64, error) {
 
 // nextStart returns the sequence start for a new millisecond. The caller must
 // hold g.mu.
-func (g *Generator) nextStart() int64 {
+func (g *Generator) nextStart() (int64, error) {
 	if g.start != nil {
-		return int64(g.start()) & MaxSequence
+		return int64(g.start()) & MaxSequence, nil
 	}
-	// SplitMix64: fast, well mixed, and needs no allocation.
-	g.rng += 0x9E3779B97F4A7C15
-	z := g.rng
-	z = (z ^ z>>30) * 0xBF58476D1CE4E5B9
-	z = (z ^ z>>27) * 0x94D049BB133111EB
-	return int64(z^z>>31) & MaxSequence
+	// Read each time. Processes restored from one memory snapshot would all
+	// repeat the output of a generator kept in memory.
+	if _, err := rand.Read(g.random[:]); err != nil {
+		return 0, fmt.Errorf("entity: reading random bytes: %w", err)
+	}
+	return int64(binary.LittleEndian.Uint16(g.random[:])) & MaxSequence, nil
 }
 
 // Generate returns a new ID such as "user_0JEZkG9znAe".

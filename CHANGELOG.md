@@ -19,8 +19,30 @@ Versioning rules for Entity:
 
 ### Added
 
-- **PHP** (8.3+) implementation. It isn't on Packagist yet; its README shows how
-  to install it from GitHub.
+- **PHP** (8.3+) implementation, on Packagist as `deliberatelygeneric/entityid`.
+- `decode` (`Decode` in Go and C#) in every language: the inverse of `encode`, for
+  an ID from a request. It returns the number, and only accepts a normal ID of the
+  type you name. Checking that took three steps before. C# also has `TryDecode`.
+- **PostgreSQL functions.** `entity_encode` and `entity_decode` are for using IDs in
+  queries on a `BIGINT` column. `entity_next_id` makes new ones, and never makes a
+  duplicate, however many processes insert at once. See [`postgres/`](postgres/).
+- Python: a command that shows an ID's type and creation time,
+  `python -m entityid user_0JEZkG9znAe`.
+- README: how Entity compares with UUIDv7, ULID, TypeID and Snowflake, and when to
+  choose one of them. Patterns for OpenAPI and JSON Schema, and for finding leaked
+  keys. How many duplicates to expect, and three ways to rule them out.
+
+### Changed
+
+- Fewer duplicates, in every language. Speed is about the same:
+  - Generators in one process with the same node number share one counter, so they
+    never repeat each other's IDs. Two busy ones used to: 2,126 duplicates in 400,000
+    IDs in one test. A generator with its own clock or sequence start keeps its own
+    counter, so test IDs don't change.
+  - The counter's random start is read from the operating system in each new
+    millisecond, instead of from a generator kept in memory. Processes copied from one
+    memory image (a fork in C++ or Rust, or a snapshot such as Lambda SnapStart) used
+    to make the same IDs.
 
 ### Fixed
 

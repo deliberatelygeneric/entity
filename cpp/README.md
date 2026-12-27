@@ -13,6 +13,7 @@ entity::Parsed p = entity::parse(id);           // prefix, value, timestamp, nod
 auto when = p.time_point();                     // std::chrono::system_clock::time_point
 bool ok   = entity::is_valid(id, "user");       // noexcept
 std::string again = entity::encode("user", pk); // render a stored integer
+std::int64_t n = entity::decode("user", again); // and back: any other type, or a secret ID, throws
 
 // Rows created since a point in time: WHERE id >= from. Takes Unix ms or a system_clock time_point.
 std::int64_t from = entity::first_id_at(1767225600000);
@@ -29,11 +30,12 @@ opts.sequence_start = [] { return 0u; };  // optional, for tests; low 12 bits us
 entity::Generator gen(opts);
 ```
 
-Each new millisecond starts its sequence at a random value from 0-4095 (a fast SplitMix64 PRNG,
-seeded once per generator from the OS). Two generators that share a node then collide only if
-their sequences overlap in the same millisecond: about 1 in 4,096 for one ID each, more when busy. When a millisecond's 4,096
-IDs run out, the next millisecond is borrowed and starts at 0. Set `sequence_start` only to make
-tests reproducible.
+Generators in one process that share a node share a counter too, so they never repeat each other's
+IDs. Each new millisecond starts its sequence at a random value from 0-4095, read from the OS. Two
+processes that share a node then collide only if their sequences overlap in the same millisecond:
+about 1 in 4,096 for one ID each, more when busy. When a millisecond's 4,096 IDs run out, the next
+millisecond is borrowed and starts at 0. Set `sequence_start` only to make tests reproducible: a
+generator with its own clock or sequence start has its own counter.
 
 Errors are thrown as `entity::Error` (derived from `std::invalid_argument`). Call `code()` to get an
 `entity::Error::Code`: `InvalidPrefix`, `InvalidId`, `InvalidNode`, `InvalidEpoch`,

@@ -29,6 +29,7 @@ String id  = Entities.generate("user");      // "user_0JEZkG9znAe"
 String key = Entities.secret("api_key");     // "api_key_0JEZkG9znAe" + 22 random chars
 long   pk  = Entities.nextId();              // 63-bit integer for a BIGINT column
 String s   = Entities.encode("user", pk);    // render a stored integer
+long   n   = Entities.decode("user", s);     // and back: any other type, or a secret ID, throws
 Parsed p   = Entities.parse(id);             // prefix, value, timestamp, node, sequence, isSecret
 p.instant();                                 // java.time.Instant
 Entities.isValid(id, "user");                // true
@@ -44,12 +45,12 @@ Entity ids = Entity.builder()
 ids.generate("order");
 ```
 
-Each new millisecond the 12-bit sequence starts at a random value instead of 0, so two generators
-that accidentally share a node and each make one ID in the same millisecond collide about 1 time in
-4,096 rather than always (more often when busy). The default
-source is a SplitMix64 stream seeded once per generator from `SecureRandom`, so it costs a few
-nanoseconds. Pass `sequenceStart(...)` only to make tests reproducible (`null` restores the default;
-only the low 12 bits are used).
+Generators in one process that share a node share a counter too, so they never repeat each other's
+IDs. Each new millisecond the 12-bit sequence starts at a random value from `SecureRandom` instead
+of 0, so two processes that accidentally share a node and each make one ID in the same millisecond
+collide about 1 time in 4,096 rather than always (more often when busy). Pass `sequenceStart(...)`
+only to make tests reproducible (`null` restores the default; only the low 12 bits are used): a
+generator with its own clock or sequence start has its own counter.
 
 `Entity` instance methods (`nextId`, `generate`, `secret`, `parse`, `isValid`,
 `firstIdAt`) mirror the static `Entities` helpers; `parse` and `firstIdAt` on an instance use that

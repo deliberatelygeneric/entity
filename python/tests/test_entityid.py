@@ -44,6 +44,26 @@ def test_valid_vectors_encode(v):
     assert entityid.encode(v["prefix"], int(v["value"])) == v["id"]
 
 
+@pytest.mark.parametrize("v", [v for v in VECTORS["valid"] if not v["secret"]], ids=lambda v: v["id"])
+def test_decode_is_the_inverse_of_encode(v):
+    assert entityid.decode(v["prefix"], v["id"]) == int(v["value"])
+
+
+@pytest.mark.parametrize("v", VECTORS["decode_errors"], ids=lambda v: v["reason"])
+def test_decode_error_vectors(v):
+    with pytest.raises(EntityError) as err:
+        entityid.decode(v["prefix"], v["id"])
+    assert err.value.code == v["error"]
+    assert "0JEZkG9znA" not in str(err.value), "the error leaks the ID"
+
+
+@pytest.mark.parametrize("prefix, id, code", [(None, "user_0JEZkG9znAe", "invalid_prefix"), ("user", None, "invalid_id")])
+def test_decode_rejects_non_strings(prefix, id, code):
+    with pytest.raises(EntityError) as err:
+        entityid.decode(prefix, id)
+    assert err.value.code == code
+
+
 @pytest.mark.parametrize("s", VECTORS["invalid"])
 def test_invalid_vectors(s):
     with pytest.raises(EntityError) as err:
@@ -204,6 +224,36 @@ def test_generators_sharing_a_node_rarely_collide():
     b = Entity(node=5, clock=stepping_clock())
     same = sum(a.next_id() == b.next_id() for _ in range(4096 * 5))
     assert same < 30  # ~5 expected; without random starts all 20,480 would collide
+
+
+def test_generators_with_one_node_never_repeat_each_other():
+    a, b = Entity(node=7), Entity(node=7)
+    ids = [g.next_id() for _ in range(20_000) for g in (a, b)]
+    assert ids == sorted(set(ids))
+    # A generator with its own clock or start keeps to itself, so tests stay predictable.
+    fixed_ids = [Entity(node=7, clock=fixed(DEFAULT_EPOCH), sequence_start=zero).next_id() for _ in range(2)]
+    assert fixed_ids == [7 << 12] * 2
+
+
+def test_threads_with_their_own_generators_never_share_an_id():
+    found = []
+    threads = [
+        threading.Thread(target=lambda: found.append([g.next_id() for _ in range(5000)]))
+        for g in (Entity(node=8) for _ in range(8))
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({id for ids in found for id in ids}) == 40_000
+
+
+def test_every_millisecond_reads_fresh_random_bytes(monkeypatch):
+    # State kept in memory would be repeated by every process restored from one snapshot.
+    g = Entity(node=1, clock=stepping_clock())
+    g.next_id()
+    monkeypatch.setattr(os, "urandom", lambda n: b"\x0a\xbc"[:n])
+    assert [g.next_id() & 4095 for _ in range(3)] == [0xABC] * 3
 
 
 def test_each_generator_has_its_own_random_stream():

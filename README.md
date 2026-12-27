@@ -42,6 +42,7 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 ## Contents
 
 - [Install](#install)
+- [Why not a UUID?](#why-not-a-uuid)
 - [Normal IDs and secret IDs](#normal-ids-and-secret-ids)
 - [Can two IDs ever be the same?](#can-two-ids-ever-be-the-same)
 - [Can someone guess an ID?](#can-someone-guess-an-id)
@@ -62,7 +63,37 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
 | C# (.NET 10+) | `dotnet add package EntityId`                              |
 | Ruby 3.3+  | `gem install entityid`                                        |
-| PHP 8.3+   | [`composer require`](php/#install), from this repository      |
+| PHP 8.3+   | `composer require deliberatelygeneric/entityid`               |
+
+## Why not a UUID?
+
+A UUID is a good default, and sometimes the better choice. Entity is for IDs that
+people see and handle: it says what the ID is for, it's about half as long, and it
+takes half the space in your database.
+
+These were all made in the same millisecond:
+
+|                 | Example                                | Says what it's for | Length      | In a database | Made in many places without setup | Upper and lower case |
+|-----------------|----------------------------------------|--------------------|-------------|---------------|-----------------------------------|----------------------|
+| **Entity**      | `user_0JEZkG9znAe`                     | ✅                 | 11 + prefix | 8 bytes       | ⚠️ a few places ([why](#can-two-ids-ever-be-the-same)) | ⚠️ matters |
+| **UUIDv7**      | `01a2937c-ed4e-73c7-aa5f-19c4e08b7d31` | ❌                 | 36          | 16 bytes      | ✅                                | doesn't matter       |
+| **ULID**        | `01MA9QSVAEBCESWFVT5H7610EK`           | ❌                 | 26          | 16 bytes      | ✅                                | doesn't matter       |
+| **TypeID**      | `user_01ma9qsvaeef3tmqrsrkg8pz9h`      | ✅                 | 26 + prefix | 16 bytes      | ✅                                | always lower case    |
+| **Snowflake**   | `2134631432479735808`                  | ❌                 | up to 19    | 8 bytes       | ❌ each machine needs a number    | digits only          |
+
+All five sort by creation time and show it to anyone who looks. Entity's number is
+laid out like a Snowflake's. What it adds is the type, the short text, secret IDs
+and the same behaviour in every language.
+
+**Choose something else when:**
+
+- **IDs are made in many places that can't be numbered**, such as phones, browsers
+  or hundreds of serverless functions. Use a UUIDv7, which has 74 random bits to
+  keep them apart.
+- **Upper and lower case can get lost:** file names on Windows and macOS, host
+  names, or IDs read out over the phone. Use a ULID or TypeID.
+- **Nobody may see when something was created.** Use a UUIDv4, which is random.
+- **Your tools expect a UUID**, or you already have UUIDs and they work well.
 
 ## Normal IDs and secret IDs
 
@@ -106,16 +137,17 @@ and you can use that first part to look it up in your database. See
 
 ## Can two IDs ever be the same?
 
-**Not from the same generator.** A generator never produces the same ID twice,
-even if you create millions per second or the system clock jumps backwards.
-It carries on from where it was instead of repeating itself.
+**Not from the same process.** A process never makes the same ID twice, even if you
+create millions per second or the system clock jumps backwards. It carries on from
+where it was instead of repeating itself. IDs with different prefixes are never the
+same either.
 
-**Across several generators, it depends on the node number.** Each running copy
+**Across several processes, it depends on the node number.** Each running copy
 of your app has a node number from 0 to 1023, and that number is written into
-every ID it makes. Two generators with different node numbers never make the
+every ID it makes. Two processes with different node numbers never make the
 same ID.
 
-If two generators share a node number, a duplicate is possible. It needs both to
+If two processes share a node number, a duplicate is possible. It needs both to
 make IDs in the same millisecond, with counters that overlap. The counter starts
 at a random point between 0 and 4,095 in each new millisecond, so how likely that
 is depends on how busy they are:
@@ -126,36 +158,70 @@ is depends on how busy they are:
 | 10                                      | about 0.5%                                |
 | 100                                     | about 5%                                  |
 
-If you don't set a node number, each generator picks one at random. That's fine
+If you don't set a node number, each process picks one at random. That's fine
 for one server or a few that aren't very busy. With more, the chance that some
 two of them pick the same number grows:
 
-| Generators running at once | Chance two share a node number |
-|----------------------------|--------------------------------|
-| 2                          | 0.1%                           |
-| 10                         | 4.3%                           |
-| 40                         | 54%                            |
+| Processes running at once | Chance two share a node number |
+|---------------------------|--------------------------------|
+| 2                         | 0.1%                           |
+| 10                        | 4.3%                           |
+| 40                        | 54%                            |
 
-**To rule this out, give each process its own number** from 0 to 1023:
+Some platforms start afresh for every request, such as PHP-FPM, so nearly every ID
+has a new random node number. What counts there is how many IDs of one type you make:
+
+| IDs per second, all day | Duplicates to expect  |
+|-------------------------|-----------------------|
+| 1                       | one every 270 years   |
+| 10                      | one every 2 to 3 years |
+| 100                     | about 3 a month       |
+| 1,000                   | about 10 a day        |
+
+Whatever you choose, **keep a `PRIMARY KEY` or `UNIQUE` constraint** in your database,
+as with any ID. A duplicate is then an error you can handle, never two rows with one ID.
+
+### How to rule duplicates out
+
+**Give each process its own number** from 0 to 1023:
 
 ```sh
 ENTITY_NODE_ID=7 python app.py
 ```
 
 See [setting node numbers](#set-node-numbers-in-docker-and-kubernetes) for
-Docker and Kubernetes examples. With distinct numbers, three cases can still
+Docker and Kubernetes examples. With distinct numbers, two cases can still
 produce a duplicate:
 
-- **Several generators in one process.** Each one you create reads the same
-  `ENTITY_NODE_ID`. Create one and share it, or give each its own `node`.
 - **Several workers in one container or service.** They all read the same
   `ENTITY_NODE_ID`. See the note below.
 - **A restart while the clock is behind.** After an extreme burst (more than
-  4,096 IDs in a millisecond) a generator's timestamps run slightly ahead of the
+  4,096 IDs in a millisecond) a process's timestamps run slightly ahead of the
   clock, and a system clock can be set back. A process that restarts with the
   same number in that window doesn't know which IDs were already used.
 
-So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
+**Or let PostgreSQL make the numbers.** Every connection then uses one shared counter,
+so it doesn't matter how many servers, workers or requests you have. It takes
+[one function](postgres/#let-the-database-make-the-ids):
+
+```sql
+CREATE TABLE users (id BIGINT PRIMARY KEY DEFAULT entity_next_id(), email TEXT NOT NULL);
+```
+
+**Or try again when it happens.** If you can't do either, make a new ID when the
+database already has the one you made. This works in PostgreSQL and SQLite:
+
+```python
+def create_user(email: str) -> str:
+    while True:
+        key = entityid.next_id()
+        row = db.fetch_one(
+            "INSERT INTO users (id, email) VALUES (%s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
+            (key, email),
+        )
+        if row is not None:                  # None: that ID was taken
+            return entityid.encode("user", key)
+```
 
 > **Does your server run several workers** (Gunicorn, Uvicorn, uWSGI, Celery,
 > Puma, Unicorn, PHP-FPM, Node's `cluster`, PM2)? They all get the same
@@ -168,9 +234,11 @@ So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
 > don't detect a fork: there, create the generator after forking.
 >
 > **Restoring many processes from one memory snapshot** (CRIU, CRaC, SnapStart)?
-> Create the generator after the restore, in every language. That alone may not be
-> enough: the runtime's own random generator is part of the snapshot too, so check
-> that your platform reseeds it before you make secret IDs.
+> Create the generator after the restore, in every language, or every copy has the
+> same node number. The runtime's own random generator is part of the snapshot too,
+> so check that your platform reseeds it before you make secret IDs. AWS Lambda
+> SnapStart [does](https://docs.aws.amazon.com/lambda/latest/dg/snapstart-uniqueness.html)
+> for Java, Python and .NET.
 
 ## Can someone guess an ID?
 
@@ -235,20 +303,33 @@ could find the other. Choose a column type that compares the exact characters:
 `ORDER BY id` then means "oldest first", as it does for numbers. The longest
 normal ID is 44 characters. Use the same type for columns that refer to the ID.
 
+#### Use IDs in SQL
+
+With a `BIGINT` column, a support ticket about `user_0JEZkG9znAe` doesn't match
+anything you see in the table. For PostgreSQL there are [small functions](postgres/)
+that convert between the two, so you can use the ID as it is:
+
+```sql
+SELECT * FROM users WHERE id = entity_decode('user_0JEZkG9znAe');
+SELECT entity_encode('user', id), email FROM users;
+```
+
+A third one [makes new IDs](#how-to-rule-duplicates-out) in the database.
+
 ### Accept an ID from a request
 
-Check the ID's type *before* touching the database. A malformed ID, or an
-`order_…` sent where a `user_…` was expected, is rejected straight away.
+`decode` turns an ID back into its number, and only accepts the type you name. A
+malformed ID, or an `order_…` sent where a `user_…` was expected, is an error, so it
+never reaches the database.
 
 ```python
 def get_user(user_id: str):
-    if not entityid.is_valid(user_id, "user"):
-        raise NotFound("No such user")        # wrong type or malformed
-    parsed = entityid.parse(user_id)
-    if parsed.secret:
-        raise NotFound("No such user")        # a normal ID with extra characters
+    try:
+        key = entityid.decode("user", user_id)   # 260387289985089536
+    except entityid.EntityError:
+        raise NotFound("No such user")           # another type, or malformed
 
-    row = db.fetch_one("SELECT * FROM users WHERE id = %s", (parsed.value,))
+    row = db.fetch_one("SELECT * FROM users WHERE id = %s", (key,))
     if row is None:
         raise NotFound("No such user")
     return row
@@ -258,22 +339,48 @@ def get_user(user_id: str):
 <summary>TypeScript</summary>
 
 ```ts
-import { encode, isValid, parse } from "@deliberatelygeneric/entityid";
+import { decode, encode } from "@deliberatelygeneric/entityid";
 
 app.get("/users/:id", async (req, res) => {
-  if (!isValid(req.params.id, "user")) return res.status(404).send("No such user");
-  const { value, secret } = parse(req.params.id); // value is a bigint
-  if (secret) return res.status(404).send("No such user");
+  let key: bigint;
+  try {
+    key = decode("user", req.params.id);
+  } catch {
+    return res.status(404).send("No such user"); // another type, or malformed
+  }
 
-  const user = await db.users.findById(value);
+  const user = await db.users.findById(key);
   if (!user) return res.status(404).send("No such user");
   res.json({ ...user, id: encode("user", user.id) }); // JSON can't hold a bigint
 });
 ```
 </details>
 
-`is_valid` accepts normal and secret IDs. Checking `secret` as well means each user
-has exactly one accepted ID, which matters if you cache or rate-limit by the text.
+`decode` turns down secret IDs too, so each user has exactly one accepted ID. That
+matters if you cache or rate-limit by the text. `is_valid` and `parse` accept both
+kinds: they're for when you don't know what you'll get, or for keys, as below.
+
+#### Check IDs in an API definition
+
+OpenAPI and JSON Schema can turn down a wrong ID before it reaches your code:
+
+```yaml
+components:
+  schemas:
+    UserId:
+      type: string
+      pattern: '^user_[0-9A][0-9A-Za-z]{10}$'
+      example: user_0JEZkG9znAe
+```
+
+For an ID of any type, use this pattern with a `maxLength` of 44:
+
+```
+^[a-z][a-z0-9]*(_[a-z0-9]+)*_[0-9A][0-9A-Za-z]{10}$
+```
+
+Still use `decode` in your code. It also turns down the few texts that fit the pattern
+but stand for a number too big to be an ID.
 
 ### Issue and check API keys
 
@@ -342,6 +449,33 @@ export async function checkApiKey(key: string): Promise<bigint | null> {
 ```
 </details>
 
+#### Spot leaked keys
+
+Keys end up in code and chat by accident. A secret ID always has the same shape, so a
+scanner can find it. For [Gitleaks](https://github.com/gitleaks/gitleaks), put this in
+`.gitleaks.toml`:
+
+```toml
+[extend]
+useDefault = true
+
+[[rules]]
+id = "acme-api-key"
+description = "Acme API key"
+regex = '''\b(acme_key_[0-9A][0-9A-Za-z]{32})\b'''
+keywords = ["acme_key_"]
+```
+
+GitHub's secret scanning can look for `acme_key_[0-9A][0-9A-Za-z]{32}` as a
+[custom pattern](https://docs.github.com/en/code-security/secret-scanning/using-advanced-secret-scanning-and-push-protection-features/custom-patterns/defining-custom-patterns-for-secret-scanning).
+
+Two tips for a key's prefix:
+
+- **Put your product's name in it**, such as `acme_key`. Whoever finds one then knows
+  whose it is.
+- **Don't copy another company's**, such as `sk_live`. Scanners will report your key as
+  theirs.
+
 ### Newest first, pagination and "created on"
 
 Because IDs grow over time, the ID *is* the creation order. Often you don't
@@ -368,6 +502,25 @@ start = entityid.first_id_at(datetime(2026, 1, 1, tzinfo=timezone.utc))  # 13227
 end = entityid.first_id_at(datetime(2027, 1, 1, tzinfo=timezone.utc))
 db.fetch_all("SELECT * FROM users WHERE id >= %s AND id < %s", (start, end))  # created in 2026
 ```
+
+### See what's in an ID
+
+The Python package has a command for it, handy when an ID turns up in a log or a
+support ticket:
+
+```console
+$ python -m entityid user_0JEZkG9znAe
+type     user
+kind     normal ID
+created  2026-12-20 12:46:07.694 UTC
+number   260387289985089536
+node     360
+counter  0
+```
+
+With [uv](https://docs.astral.sh/uv/), `uvx entityid user_0JEZkG9znAe` does the same
+without installing anything. For a key, leave the ID out and paste it when asked: that
+keeps it out of your shell's history. The random part is never shown.
 
 ### Set node numbers in Docker and Kubernetes
 
@@ -459,6 +612,7 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 | New secret ID              | `secret("api_key")`    | `secret("api_key")`     | `Secret("api_key")`      | `secret("api_key")?`                 |
 | New ID as a number         | `next_id()`            | `nextId()` (bigint)     | `NextID()` (int64)       | `next_id()?` (i64)                   |
 | Number → text              | `encode("user", n)`    | `encode("user", n)`     | `Encode("user", n)`      | `encode("user", n)?`                 |
+| Text → number, for one type | `decode("user", id)`  | `decode("user", id)`    | `Decode("user", id)`     | `decode("user", &id)?`               |
 | Text → parts               | `parse(id)`            | `parse(id)`             | `Parse(id)`              | `parse(id)?`                         |
 | Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`   | `IsValid(id, "user")`    | `is_valid(id, Some("user"))`         |
 | First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`       | `FirstIDAt(when)`        | `first_id_at(unix_ms)?`              |
@@ -470,6 +624,7 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 | New secret ID              | `secret("api_key")`    | `secret("api_key")`             | `Secret("api_key")`                   | `secret("api_key")`        | `secret('api_key')`       |
 | New ID as a number         | `next_id()` (int64_t)  | `nextId()` (long)               | `NextId()` (long)                     | `next_id`                  | `nextId()`                |
 | Number → text              | `encode("user", n)`    | `encode("user", n)`             | `Encode("user", n)`                   | `encode("user", n)`        | `encode('user', $n)`      |
+| Text → number, for one type | `decode("user", id)`  | `decode("user", id)`            | `Decode("user", id)`, `TryDecode("user", id, out n)` | `decode("user", id)` | `decode('user', $id)` |
 | Text → parts               | `parse(id)`            | `parse(id)`                     | `Parse(id)`, `TryParse(id, out p)`    | `parse(id)`                | `parse($id)`              |
 | Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`           | `IsValid(id, "user")`                 | `valid?(id, "user")`       | `isValid($id, 'user')`    |
 | First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`               | `FirstIdAt(when)`                     | `first_id_at(when)`        | `firstIdAt($when)`        |
@@ -493,6 +648,7 @@ entityid.generate("user")                       # 'user_0JEZkG9znAe'
 entityid.secret("api_key")                      # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 entityid.next_id()                              # 260387289985089536
 entityid.encode("user", 260387289985089536)     # 'user_0JEZkG9znAe'
+entityid.decode("user", "user_0JEZkG9znAe")     # 260387289985089536; any other type is an error
 
 p = entityid.parse("user_0JEZkG9znAe")
 p.prefix, p.value, p.node, p.sequence, p.secret  # ('user', 260387289985089536, 360, 0, False)
@@ -514,12 +670,13 @@ ids = entityid.Entity(node=7)                   # your own generator
 <summary><b>TypeScript / Node</b></summary>
 
 ```ts
-import { generate, secret, nextId, encode, parse, isValid, Entity, EntityError } from "@deliberatelygeneric/entityid";
+import { generate, secret, nextId, encode, decode, parse, isValid, Entity, EntityError } from "@deliberatelygeneric/entityid";
 
 generate("user");                    // "user_0JEZkG9znAe"
 secret("api_key");                   // "api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1"
 nextId();                            // 260387289985089536n (a bigint: too big for a JS number)
 encode("user", 260387289985089536n); // "user_0JEZkG9znAe"
+decode("user", "user_0JEZkG9znAe");  // 260387289985089536n; any other type is an error
 
 const p = parse("user_0JEZkG9znAe");
 // { prefix: "user", value: 260387289985089536n, timestamp: 1797770767694,
@@ -558,6 +715,7 @@ id, err := entity.Generate("user")        // "user_0JEZkG9znAe"
 key, err := entity.Secret("api_key")
 pk, err := entity.NextID()                // int64 for a BIGINT column
 s, err := entity.Encode("user", pk)
+n, err := entity.Decode("user", s)        // == pk; any other type is an error
 
 p, err := entity.Parse(id)                // p.Prefix, p.Value, p.Node, p.Sequence, p.Secret, p.Time()
 ok := entity.IsValid(id, "user")
@@ -577,6 +735,7 @@ let id = entityid::generate("user")?;          // "user_0JEZkG9znAe"
 let key = entityid::secret("api_key")?;
 let pk: i64 = entityid::next_id()?;
 let s = entityid::encode("user", pk)?;
+assert_eq!(entityid::decode("user", &s)?, pk); // any other type is an error
 
 let p = entityid::parse(&id)?;                 // p.prefix, p.value, p.node, p.sequence, p.secret, p.system_time()
 assert!(entityid::is_valid(&id, Some("user")));
@@ -598,6 +757,7 @@ std::string id  = entity::generate("user");   // "user_0JEZkG9znAe"
 std::string key = entity::secret("api_key");
 int64_t pk      = entity::next_id();
 std::string s   = entity::encode("user", pk);
+int64_t n       = entity::decode("user", s);  // == pk; any other type is an error
 
 entity::Parsed p = entity::parse(id);         // p.prefix, p.value, p.node, p.sequence, p.secret, p.time_point()
 bool ok = entity::is_valid(id, "user");
@@ -634,6 +794,7 @@ String id  = Entities.generate("user");     // "user_0JEZkG9znAe"
 String key = Entities.secret("api_key");
 long   pk  = Entities.nextId();
 String s   = Entities.encode("user", pk);
+long   n   = Entities.decode("user", s);    // == pk; any other type is an error
 
 Parsed p = Entities.parse(id);              // p.prefix(), p.value(), p.node(), p.isSecret(), p.instant()
 Entities.isValid(id, "user");               // true
@@ -661,6 +822,7 @@ string id  = Entities.Generate("user");     // "user_0JEZkG9znAe"
 string key = Entities.Secret("api_key");
 long   pk  = Entities.NextId();
 string s   = Entities.Encode("user", pk);
+long   n   = Entities.Decode("user", s);    // == pk; any other type is an error
 
 ParsedId p = Entities.Parse(id);            // p.Prefix, p.Value, p.Node, p.IsSecret, p.CreatedAt
 Entities.IsValid(id, "user");               // true
@@ -680,6 +842,7 @@ EntityId.generate("user")                   # => "user_0JEZkG9znAe"
 EntityId.secret("api_key")
 pk = EntityId.next_id
 EntityId.encode("user", pk)
+EntityId.decode("user", "user_0JEZkG9znAe") # => 260387289985089536; any other type is an error
 
 p = EntityId.parse("user_0JEZkG9znAe")      # p.prefix, p.value, p.node, p.secret?, p.time
 EntityId.valid?("user_0JEZkG9znAe", "user") # => true
@@ -700,6 +863,7 @@ EntityId::generate('user');                    // "user_0JEZkG9znAe"
 EntityId::secret('api_key');
 $pk = EntityId::nextId();
 EntityId::encode('user', $pk);
+EntityId::decode('user', 'user_0JEZkG9znAe');  // 260387289985089536; any other type is an error
 
 $p = EntityId::parse('user_0JEZkG9znAe');      // $p->prefix, $p->value, $p->node, $p->secret, $p->time()
 EntityId::isValid('user_0JEZkG9znAe', 'user'); // true
@@ -722,7 +886,7 @@ Every ID is one 63-bit number, written as 11 characters:
 - **Node:** keeps different processes apart
   ([why it matters](#can-two-ids-ever-be-the-same)).
 - **Counter:** up to 4,096 IDs per millisecond per process, about 4 million per
-  second. Each new millisecond it starts at a random point, which makes
+  second. Each new millisecond it starts at a new random point, which makes
   [duplicates](#can-two-ids-ever-be-the-same) far less likely when two
   processes share a node, and hides how many IDs you make each millisecond.
 

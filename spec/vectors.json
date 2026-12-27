@@ -195,6 +195,110 @@
     "abcdefghijklmnopqrstuvwxyz0123456",
     "\u00fcser"
   ],
+  "decode_errors": [
+    {
+      "reason": "another type",
+      "prefix": "user",
+      "id": "order_0JEZkG9znAe",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "only the start of the prefix",
+      "prefix": "api",
+      "id": "api_key_0JEZkG9znAe",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "only the end of the prefix",
+      "prefix": "key",
+      "id": "api_key_0JEZkG9znAe",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "more than the prefix",
+      "prefix": "api_key",
+      "id": "key_0JEZkG9znAe",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "a secret ID",
+      "prefix": "api_key",
+      "id": "api_key_0JEZkG9znAe0123456789ABCDEFGHIJKL",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "upper case prefix in the ID",
+      "prefix": "user",
+      "id": "USER_0JEZkG9znAe",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "no prefix in the ID",
+      "prefix": "user",
+      "id": "0JEZkG9znAe",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "empty ID",
+      "prefix": "user",
+      "id": "",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "too short",
+      "prefix": "user",
+      "id": "user_0JEZkG9znA",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "too long",
+      "prefix": "user",
+      "id": "user_0JEZkG9znAe0",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "character outside base62",
+      "prefix": "user",
+      "id": "user_0JEZkG9znA-",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "line break after the ID",
+      "prefix": "user",
+      "id": "user_0JEZkG9znAe\n",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "value above 2^63 - 1",
+      "prefix": "user",
+      "id": "user_AzL8n0Y58m8",
+      "error": "invalid_id"
+    },
+    {
+      "reason": "invalid prefix",
+      "prefix": "User",
+      "id": "User_0JEZkG9znAe",
+      "error": "invalid_prefix"
+    },
+    {
+      "reason": "empty prefix",
+      "prefix": "",
+      "id": "_0JEZkG9znAe",
+      "error": "invalid_prefix"
+    },
+    {
+      "reason": "prefix with its underscore",
+      "prefix": "user_",
+      "id": "user_0JEZkG9znAe",
+      "error": "invalid_prefix"
+    },
+    {
+      "reason": "arguments swapped",
+      "prefix": "api_key_0JEZkG9znAe0123456789ABCDEFGHIJKL",
+      "id": "api_key",
+      "error": "invalid_prefix"
+    }
+  ],
   "base62": [
     {
       "value": "0",

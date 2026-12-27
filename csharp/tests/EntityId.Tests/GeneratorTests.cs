@@ -120,6 +120,30 @@ public class GeneratorTests
     }
 
     [Fact]
+    public void Generators_with_one_node_never_repeat_each_other()
+    {
+        EntityGenerator[] pair = [new(new() { Node = 7 }), new(new() { Node = 7 })];
+        long[] ids = [.. Enumerable.Range(0, 40_000).Select(i => pair[i % 2].NextId())];
+        Assert.Equal(ids.Distinct().Order(), ids);
+        // A generator with its own clock or start keeps to itself, so tests stay predictable.
+        Assert.Equal(Fixed(Epoch).NextId(), Fixed(Epoch).NextId());
+    }
+
+    [Fact]
+    public void Threads_with_their_own_generators_never_share_an_ID()
+    {
+        var ids = new ConcurrentDictionary<long, bool>();
+        Thread[] threads = [.. Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+        {
+            var g = new EntityGenerator(new() { Node = 8 });
+            for (int i = 0; i < 5000; i++) ids.TryAdd(g.NextId(), true);
+        }))];
+        foreach (Thread t in threads) t.Start();
+        foreach (Thread t in threads) t.Join();
+        Assert.Equal(40_000, ids.Count);
+    }
+
+    [Fact]
     public void Strings_sort_in_creation_order()
     {
         var g = new EntityGenerator(new() { Node = 1 });

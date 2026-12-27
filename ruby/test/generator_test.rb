@@ -101,6 +101,30 @@ class GeneratorTest < Minitest::Test
     assert_operator (4096 * 5).times.count { a.next_id == b.next_id }, :<, 30 # about 5 expected
   end
 
+  def test_generators_with_one_node_never_repeat_each_other
+    pair = Array.new(2) { EntityId::Generator.new(node: 7) }
+    ids = Array.new(40_000) { |i| pair[i % 2].next_id }
+    assert_equal ids.uniq.sort, ids
+    # A generator with its own clock or start keeps to itself, so tests stay predictable.
+    assert_equal fixed(EPOCH).next_id, fixed(EPOCH).next_id
+  end
+
+  def test_threads_with_their_own_generators_never_share_an_id
+    ids = Array.new(8) { Thread.new { EntityId::Generator.new(node: 8).then { |g| Array.new(5000) { g.next_id } } } }
+    assert_equal 40_000, ids.flat_map(&:value).uniq.size
+  end
+
+  def test_every_millisecond_reads_fresh_random_bytes
+    # State kept in memory would be repeated by every process restored from one snapshot.
+    g = stepping
+    g.next_id
+    original = SecureRandom.method(:random_number)
+    SecureRandom.define_singleton_method(:random_number) { |*| 0xABC }
+    assert_equal [0xABC] * 3, Array.new(3) { g.next_id & 4095 }
+  ensure
+    SecureRandom.define_singleton_method(:random_number, original) if original
+  end
+
   def test_strings_sort_in_creation_order
     ids = Array.new(20_000) { EntityId.generate("x") }
     assert_equal ids.uniq.sort, ids
@@ -229,7 +253,9 @@ class GeneratorTest < Minitest::Test
     generator = nil
     generator = EntityId::Generator.new(node: 1, clock: -> { generator.inspect && EPOCH })
     assert_equal 0, generator.next_id >> 22
-    assert_raises(FrozenError) { fixed(EPOCH).freeze.next_id }
+    # Ruby inspects the generator for this message, while it holds its own lock.
+    generator.instance_variable_set(:@pid, -1) # as in a forked child
+    assert_raises(FrozenError) { generator.freeze.next_id }
   end
 
   def test_error_can_be_raised_like_any_other

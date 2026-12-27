@@ -73,6 +73,35 @@ fn valid_vectors_encode() {
 }
 
 #[test]
+fn decode_vectors() {
+    let v = vectors();
+    for case in v["valid"].as_array().unwrap() {
+        if case["secret"].as_bool().unwrap() {
+            continue;
+        }
+        let id = case["id"].as_str().unwrap();
+        let prefix = case["prefix"].as_str().unwrap();
+        assert_eq!(entityid::decode(prefix, id), Ok(int(&case["value"])));
+    }
+    let errors = v["decode_errors"].as_array().unwrap();
+    assert!(!errors.is_empty());
+    for case in errors {
+        let field = |key: &str| case[key].as_str().unwrap();
+        let err = entityid::decode(field("prefix"), field("id")).expect_err(field("reason"));
+        let kind = match err {
+            Error::InvalidPrefix(_) => "invalid_prefix",
+            Error::InvalidId(_) => "invalid_id",
+            _ => "another error",
+        };
+        assert_eq!(kind, field("error"), "{}", field("reason"));
+        assert!(
+            !format!("{err} {err:?}").contains("0JEZkG9znA"),
+            "error leaks the ID: {err:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_vectors() {
     let v = vectors();
     let invalid = str_list(&v["invalid"]);

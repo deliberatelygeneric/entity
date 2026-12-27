@@ -142,6 +142,28 @@ module EntityId
   # After a fork (Puma, Unicorn) the child picks a new random node and sequence
   # start. A node set explicitly, or through ENTITY_NODE_ID, stays the same.
   class Generator
+    # The last timestamp and sequence issued for one node.
+    Counter = Struct.new(:node, :last, :sequence, :mutex) do
+      def self.start(node) = new(node, -1, 0, Mutex.new)
+    end
+    private_constant :Counter
+
+    @counters = {}
+    @counters_mutex = Mutex.new
+
+    # Generators that share a node share its counter as well, so they never
+    # repeat each other's IDs. Entries stay for good: a generator created later
+    # must carry on from where the last one stopped. Ractors can't share memory,
+    # so each one has its own counters.
+    def self.shared_counter(node, epoch) # :nodoc:
+      if defined?(Ractor) && Ractor.current != Ractor.main
+        counters = (Ractor.current[:entityid_counters] ||= {})
+        return counters[[node, epoch]] ||= Counter.start(node)
+      end
+      @counters_mutex.synchronize { @counters[[node, epoch]] ||= Counter.start(node) }
+    end
+    private_class_method :shared_counter
+
     # This generator's epoch in Unix milliseconds.
     attr_reader :epoch
 
@@ -165,8 +187,6 @@ module EntityId
       @epoch = epoch
       @clock = clock
       @sequence_start = sequence_start
-      @last = -1
-      @sequence = 0
       @mutex = Mutex.new
       reseed
     end
@@ -177,34 +197,29 @@ module EntityId
     end
 
     # This generator's node (0-1023).
-    def node
-      @mutex.synchronize do
-        reseed if @pid != Process.pid
-        @node
-      end
-    end
+    def node = counter.node
 
     # The next raw 63-bit Integer, ideal for a BIGINT primary key.
     def next_id
-      @mutex.synchronize do
-        reseed if @pid != Process.pid
+      counter = self.counter
+      counter.mutex.synchronize do
         now = (@clock ? whole(@clock.call, "clock") : Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)) - @epoch
         raise Error.new("clock is before the epoch", code: :clock_before_epoch) if now.negative?
 
-        last = @last
+        last = counter.last
         if now > last
           last = now
-          sequence = (@sequence_start ? whole(@sequence_start.call, "sequence_start") : @random.rand(4096)) & Codec::MAX_SEQUENCE
-        elsif (sequence = @sequence + 1) > Codec::MAX_SEQUENCE
+          sequence = (@sequence_start ? whole(@sequence_start.call, "sequence_start") : random_start) & Codec::MAX_SEQUENCE
+        elsif (sequence = counter.sequence + 1) > Codec::MAX_SEQUENCE
           last += 1
           sequence = 0
         end
         # Checked before saving, so a failed call leaves the state as it was.
         raise Error.new("timestamp space exhausted for this epoch", code: :exhausted) if last > Codec::MAX_TIMESTAMP
 
-        @last = last
-        @sequence = sequence
-        (last << 22) | (@node << 12) | sequence
+        counter.last = last
+        counter.sequence = sequence
+        (last << 22) | (counter.node << 12) | sequence
       end
     end
 
@@ -230,20 +245,32 @@ module EntityId
     # Like EntityId.first_id_at, using this generator's epoch.
     def first_id_at(time) = Codec.first_id_at(time, @epoch)
 
-    # Reads @node without the lock, so it is safe to call from a clock or while
-    # Ruby builds an error message.
+    # Takes no lock, so it is safe to call from a clock or while Ruby builds an
+    # error message.
     def inspect = "#<#{self.class} node=#{@node} epoch=#{epoch}>"
     alias to_s inspect
 
     private
 
-    # Sets up everything a forked child must not share with its parent.
+    # This generator's counter. A forked child must not share its parent's random node.
+    def counter
+      @mutex.synchronize { reseed if @pid != Process.pid } if @pid != Process.pid
+      @counter
+    end
+
     def reseed
-      @node = SecureRandom.random_number(MAX_NODE + 1) if @random_node
-      # Sequence starts are not secret, so a fast generator is fine.
-      @random = Random.new(SecureRandom.random_number(1 << 64)) unless @sequence_start
+      if @random_node || @counter.nil?
+        @node = SecureRandom.random_number(MAX_NODE + 1) if @random_node
+        # With its own clock or start, a generator keeps to itself, so tests stay predictable.
+        own = @clock || @sequence_start
+        @counter = own ? Counter.start(@node) : Generator.send(:shared_counter, @node, @epoch)
+      end
       @pid = Process.pid # last, so a failure above is retried
     end
+
+    # Read each time. Processes restored from one memory snapshot would all
+    # repeat the output of a generator kept in memory.
+    def random_start = SecureRandom.random_number(Codec::MAX_SEQUENCE + 1)
 
     def whole(number, name)
       return number.floor if number.is_a?(Numeric) && number.real? && number.finite?
@@ -280,6 +307,23 @@ module EntityId
       end
 
       Codec.format(prefix, value)
+    end
+
+    # The Integer inside an ID of the type +prefix+: the inverse of encode.
+    #
+    # Use it for an ID you were sent. Another type, a malformed ID and a secret
+    # ID all raise an Error with the code :invalid_id, so each Integer has
+    # exactly one accepted text.
+    def decode(prefix, id)
+      # Not echoed: with the arguments swapped, this is the ID.
+      raise Error.new("invalid prefix, expected decode(prefix, id)", code: :invalid_prefix) unless Codec.valid_prefix?(prefix)
+
+      found, value, secret = decoded = Codec.decode(id)
+      raise Error.new(decoded, code: :invalid_id) if decoded.is_a?(String)
+      raise Error.new("ID has a different prefix", code: :invalid_id) if found != prefix
+      raise Error.new("expected a normal ID, got a secret ID", code: :invalid_id) if secret
+
+      value
     end
 
     # Decodes an ID using the default epoch.

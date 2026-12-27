@@ -41,6 +41,26 @@ describe("vectors: valid", () => {
   }
 });
 
+describe("vectors: decode", () => {
+  for (const v of VECTORS.valid.filter((v) => !v.secret)) {
+    test(`decode ${v.id}`, () => assert.equal(entityid.decode(v.prefix, v.id), BigInt(v.value)));
+  }
+  for (const v of VECTORS.decode_errors) {
+    test(`reject ${v.reason}`, () => {
+      assert.throws(
+        () => entityid.decode(v.prefix, v.id),
+        (err) => isEntityError(err) && err.code === v.error && !err.message.includes("0JEZkG9znA"),
+      );
+    });
+  }
+  test("reject values that aren't strings", () => {
+    assert.throws(() => entityid.decode(undefined, "user_0JEZkG9znAe"), { code: "invalid_prefix" });
+    for (const id of [undefined, null, 5, ["user_0JEZkG9znAe"]]) {
+      assert.throws(() => entityid.decode("user", id), { code: "invalid_id" });
+    }
+  });
+});
+
 describe("vectors: invalid", () => {
   for (const s of VECTORS.invalid) {
     test(`reject ${JSON.stringify(s)}`, () => {
@@ -474,6 +494,32 @@ test("module helpers share the default generator", () => {
   const b = entityid.parse(entityid.secret("b"));
   assert.equal(a.node, b.node);
   assert.ok(entityid.parse(entityid.encode("c", entityid.nextId())).node === a.node);
+});
+
+test("generators with one node never repeat each other", () => {
+  const pair = [new Entity({ node: 7 }), new Entity({ node: 7 })];
+  let last = -1n;
+  for (let i = 0; i < 40000; i++) {
+    const id = pair[i % 2].nextId();
+    assert.ok(id > last, `ID ${i}`);
+    last = id;
+  }
+  // A generator with its own clock or start keeps to itself, so tests stay predictable.
+  const own = () => new Entity({ node: 7, clock: fixed(DEFAULT_EPOCH), sequenceStart: zero }).nextId();
+  assert.deepEqual([own(), own()], [7n << 12n, 7n << 12n]);
+});
+
+test("every millisecond reads fresh random bytes", () => {
+  // State kept in memory would be repeated by every process restored from one snapshot.
+  const g = new Entity({ node: 1, clock: steppingClock() });
+  g.nextId();
+  const real = crypto.getRandomValues;
+  crypto.getRandomValues = (array) => array.fill(0xabc);
+  try {
+    assert.deepEqual([seq(g), seq(g), seq(g)], [0xabc, 0xabc, 0xabc]);
+  } finally {
+    crypto.getRandomValues = real;
+  }
 });
 
 test("secrets never use random bytes fetched earlier", () => {

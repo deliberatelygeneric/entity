@@ -58,6 +58,7 @@ csharp/                C#, .NET 10+                (NuGet: EntityId)
 ruby/                  Ruby 3.3+                   (RubyGems: entityid)
 php/                   PHP 8.3+                    (Composer: deliberatelygeneric/entityid)
 composer.json          the PHP package; Composer only reads it from the top directory
+postgres/              SQL functions for PostgreSQL
 ```
 
 **Python is the reference implementation.** It is the one used to generate the
@@ -78,6 +79,7 @@ You only need the toolchain for the language you're changing. CI runs them all.
 | C#       | .NET SDK 10+      | `cd csharp && dotnet test`                                     |
 | Ruby     | Ruby 3.3+         | `cd ruby && bundle install && bundle exec rake test`           |
 | PHP      | 64-bit PHP 8.3+, Composer | `composer install && php/vendor/bin/phpunit -c php`    |
+| PostgreSQL functions | Node 20+ (it runs a PostgreSQL of its own) | `cd postgres && npm ci && npm test` |
 
 Benchmarks: `python bench/bench.py` (Python), `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
 `cargo run --release --example bench` (Rust), the `bench` target (C++), the
@@ -119,7 +121,7 @@ We use [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/
 | `ci`       | CI configuration                              | none         |
 | `chore`    | Maintenance that fits nothing else            | none         |
 
-**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`, `php`,
+**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`, `php`, `postgres`,
 `spec` (the standard and vectors), `deps`, `release`. Leave the scope out for repo-wide changes.
 
 **Breaking changes** add `!` after the type or scope and a `BREAKING CHANGE:`
@@ -151,6 +153,7 @@ The [release workflow](.github/workflows/release.yml) then runs the full test
 suite, tags `vX.Y.Z` and `go/vX.Y.Z`, and publishes to npm, PyPI, crates.io,
 Maven Central, NuGet, RubyGems and GitHub Packages, then creates a GitHub Release from the
 changelog.
+Packagist takes the PHP package from the tag by itself.
 A registry that already has the version is skipped, so a failed release can be
 finished with **Actions → Release → Run workflow**.
 
@@ -240,7 +243,7 @@ These apply to every port.
 
 # The Entity standard
 
-**Version 1.2.** This section is normative. Every implementation MUST conform to it
+**Version 1.3.** This section is normative. Every implementation MUST conform to it
 and pass [`spec/vectors.json`](spec/vectors.json).
 
 ## 1. Anatomy
@@ -317,9 +320,9 @@ The two kinds are told apart by body length alone.
 
 ## 6. Generation algorithm
 
-Each generator holds `node`, `epoch`, `last` (initially `-1`), `sequence` and a
-sequence-start source `start()` (see below). Generation MUST be atomic per
-generator:
+Each generator has a `node`, an `epoch`, a sequence-start source `start()` and a
+counter: `last` (initially `-1`) and `sequence`. Generation MUST be atomic per
+counter:
 
 ```
 now = clock_unix_ms() - epoch
@@ -331,36 +334,42 @@ if last >= 2^41:       error (timestamp space exhausted)
 return (last << 22) | (node << 12) | sequence
 ```
 
+- **Shared counters.** Generators in one process with the same `node` and `epoch`
+  MUST use the same counter, so they never repeat each other's IDs. A counter MUST
+  outlive the generators that use it: one created later carries on from there. A
+  generator with a custom clock or `start()` has a counter of its own, so tests stay
+  predictable. Where threads can't share memory (Ractors, worker threads), each one
+  counts as a process.
 - **Random sequence start.** Whenever the clock moves on to a new millisecond,
   the sequence starts at a random value from 0–4095 instead of 0. Two
-  generators that share a node number then collide only if they also draw the
+  processes that share a node number then collide only if they also draw the
   same start in the same millisecond, about 1 in 4,096 instead of always. That
   is for one ID each: if both make `k` IDs in the millisecond, their ranges
   overlap with a probability of up to `(2k − 1) / 4096`. It also stops outsiders reading how many IDs were made in each millisecond.
 - **Borrowed milliseconds start at 0.** When the sequence overflows, the next
   millisecond is borrowed and starts at 0, so peak throughput stays at 4,096
-  IDs per millisecond per generator.
+  IDs per millisecond per counter.
 - **`start()`** is called exactly once each time `now > last`, and never
-  otherwise. Only its low 12 bits are used. It SHOULD be a fast
-  non-cryptographic generator (for example SplitMix64, xorshift or PCG) seeded
-  once per generator from the secure random source. It need not be
-  cryptographic, because sequence values are not secret, but each generator
-  MUST be seeded independently. Implementations MUST let tests replace it, so
-  the shared vectors are reproducible.
+  otherwise. Only its low 12 bits are used. By default it MUST read the secure
+  random source each time. Sequence values aren't secret, but processes copied
+  from one memory image (a fork, or a snapshot such as Lambda SnapStart) would all
+  repeat the output of a generator kept in memory. It runs at most once per
+  millisecond, so the cost stays small. Implementations MUST let tests replace it,
+  so the shared vectors are reproducible.
 - **Forked processes.** Where pre-forking servers are common (Python, Ruby, PHP), a
-  forked child SHOULD re-draw a random node and re-seed `start()`, so workers
-  don't inherit identical generators. Nodes set explicitly stay as they are.
+  forked child SHOULD re-draw a random node, so workers don't all inherit the same
+  one. Nodes set explicitly stay as they are.
 - **Copied memory.** Random bytes for secrets MUST NOT be fetched ahead and kept
   for later IDs: processes started from one snapshot would share them. A
   generator SHOULD NOT be copyable where the language makes that easy.
 - **Never blocks.** On sequence overflow, or if the wall clock moves backwards,
   the generator borrows the next millisecond instead of sleeping. Under
-  sustained load above about 4 million IDs per second per generator, timestamps
+  sustained load above about 4 million IDs per second per counter, timestamps
   can therefore run slightly ahead of the wall clock. They catch up once load
   drops.
-- **Strictly monotonic** per generator, so a generator never repeats an ID. Two
-  generators with the same node, including one process before and after a
-  restart, have no such guarantee.
+- **Strictly monotonic** per counter, so a process never repeats an ID. Two
+  processes with the same node, including one before and after a restart, have no
+  such guarantee.
 - The clock is read exactly once per ID.
 - After a timestamp-exhausted error, an implementation MAY either keep `last`
   advanced or leave its state unchanged. Either way, it MUST NOT return an ID
@@ -378,7 +387,14 @@ In order of precedence:
 
 The random default, together with the random sequence start (§6), makes
 collisions rare but not impossible. Large or busy fleets SHOULD give every
-running generator its own node number, which rules out collisions between them.
+running process its own node number, which rules out collisions between them.
+
+**One counter for everyone.** A database can make IDs for all processes at once. It
+fills the node and sequence bits together with the low 22 bits of a single sequence,
+as `entity_next_id` in [`postgres/`](postgres/) does. Those IDs are unique among
+themselves whatever the number of processes, and `parse` still reads them, but their
+`node` doesn't name a process. They SHOULD NOT be mixed with generated IDs in one
+table.
 
 ## 8. API surface
 
@@ -391,14 +407,20 @@ Names follow each language's conventions. Every implementation provides:
 | `secret`    | `prefix → "prefix_<11 chars><22 chars>"`                      |
 | `next_id`   | The raw 63-bit integer, for database primary keys.            |
 | `encode`    | `(prefix, integer) → string`, to render a stored integer.     |
+| `decode`    | `(prefix, string) → integer`, the inverse of `encode`, for an ID from outside. Accepts only a normal ID with exactly that prefix. |
 | `parse`     | `string → {prefix, value, timestamp, node, sequence, secret}` |
 | `is_valid`  | `(string, optional expected prefix) → bool`, never errors. Accepts normal and secret IDs. |
 | `first_id_at` | `time → integer`: the smallest value an ID made at that time can have, `(time − epoch) << 22`. A time outside the epoch's 41 bits is an error. |
 
 - `parse().timestamp` is Unix milliseconds (the epoch is added back).
 - Module- or package-level helpers use a lazily created default generator and
-  the default epoch. `parse`, `encode`, `is_valid` and `first_id_at` MUST NOT need a
-  generator.
+  the default epoch. `parse`, `encode`, `decode`, `is_valid` and `first_id_at` MUST NOT
+  need a generator.
+- `decode` MUST reject a secret ID, so that each integer has one accepted text. It MUST
+  report an invalid `prefix` argument as `InvalidPrefix`, and anything wrong with the
+  ID, its prefix included, as `InvalidId`: the first is a mistake in the program, the
+  second is bad input. It MUST NOT show either argument in the error, because with the
+  two swapped the prefix is the ID.
 
 ## 9. Errors
 
@@ -409,6 +431,7 @@ partial result, for:
 |-----------------------------------|----------------------|
 | Invalid prefix                    | `InvalidPrefix`      |
 | Malformed ID or base62 overflow   | `InvalidId` (or `InvalidPrefix`, when `parse` finds a bad prefix) |
+| `decode` of a secret ID or another prefix | `InvalidId`  |
 | `encode` value outside 0…2^63−1, or `first_id_at` time out of range | `InvalidValue` (some ports use `InvalidId`) |
 | Node outside 0–1023               | `InvalidNode`        |
 | Epoch negative or too large¹     | `InvalidEpoch`       |
@@ -427,8 +450,9 @@ failed validation.
 An implementation conforms when its test suite:
 
 1. passes every entry in `spec/vectors.json`:
-   - `valid`: parse each ID into exactly the listed fields, and `encode` each
-     non-secret entry back to the same string;
+   - `valid`: parse each ID into exactly the listed fields, `encode` each
+     non-secret entry back to the same string, and `decode` it to its value;
+   - `decode_errors`: `decode` fails with the listed kind of error;
    - `invalid`: every string fails to parse and `is_valid` returns false;
    - `invalid_prefixes`: `generate`, `secret` and `encode` reject each one;
    - `base62`: encode and decode each value;
@@ -439,4 +463,5 @@ An implementation conforms when its test suite:
 2. and tests sequence overflow without blocking, monotonic and sorted output,
    concurrent uniqueness, clock-before-epoch, exhaustion, invalid node, epoch
    and `ENTITY_NODE_ID` values, secret shape and character uniformity, and a
-   custom epoch.
+   custom epoch, and that two generators with the same node never repeat each
+   other's IDs.

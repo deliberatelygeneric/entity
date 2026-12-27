@@ -86,9 +86,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The base62 alphabet, in ASCII order so string order equals numeric order.
@@ -153,7 +154,8 @@ pub enum Error {
     /// The prefix is empty, too long, or not `[a-z][a-z0-9]*(_[a-z0-9]+)*`.
     /// Holds the prefix given to `generate`, `secret` or [`encode`]. From
     /// [`parse`] it holds `"<redacted>"`, because the text before the last
-    /// underscore of a malformed ID can contain a secret.
+    /// underscore of a malformed ID can contain a secret. So it does from
+    /// [`decode`], because with the arguments swapped the prefix is the ID.
     InvalidPrefix(String),
     /// The string is not a well-formed Entity ID. Holds the reason.
     InvalidId(&'static str),
@@ -336,7 +338,7 @@ fn build_id(prefix: &str, value: i64, secret: Option<&[u8; SECRET_LENGTH]>) -> S
 }
 
 /// Checks an ID and returns its prefix, value and whether it is a secret.
-fn decode(id: &str) -> Result<(&str, i64, bool), Error> {
+fn decode_parts(id: &str) -> Result<(&str, i64, bool), Error> {
     let bytes = id.as_bytes();
     let sep = bytes
         .iter()
@@ -366,7 +368,7 @@ fn decode(id: &str) -> Result<(&str, i64, bool), Error> {
 }
 
 fn parse_with_epoch(id: &str, epoch: i64) -> Result<Parsed, Error> {
-    let (prefix, value, secret) = decode(id)?;
+    let (prefix, value, secret) = decode_parts(id)?;
     Ok(Parsed {
         prefix: prefix.to_owned(),
         value,
@@ -432,6 +434,35 @@ pub fn encode(prefix: &str, value: i64) -> Result<String, Error> {
     Ok(build_id(prefix, value, None))
 }
 
+/// The integer inside an ID of the type `prefix`: the inverse of [`encode`].
+///
+/// Use it for an ID you were sent. Another type, a malformed ID and a secret
+/// ID are all errors, so each integer has exactly one accepted text.
+///
+/// ```
+/// assert_eq!(entityid::decode("user", "user_0000000Hb84")?, 4194304);
+/// assert!(entityid::decode("user", "order_0000000Hb84").is_err());
+/// # Ok::<(), entityid::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`Error::InvalidId`] for anything wrong with the ID, and
+/// [`Error::InvalidPrefix`] if the `prefix` argument is not a valid prefix.
+pub fn decode(prefix: &str, id: &str) -> Result<i64, Error> {
+    if !valid_prefix(prefix.as_bytes()) {
+        // Not echoed: with the arguments swapped, this is the ID.
+        return Err(Error::InvalidPrefix("<redacted>".to_owned()));
+    }
+    match decode_parts(id) {
+        Ok((found, _, _)) if found != prefix => Err(Error::InvalidId("different prefix")),
+        Ok((_, _, true)) => Err(Error::InvalidId("expected a normal ID, got a secret ID")),
+        Ok((_, value, false)) => Ok(value),
+        Err(Error::InvalidPrefix(_)) => Err(Error::InvalidId("invalid prefix")),
+        Err(error) => Err(error),
+    }
+}
+
 fn first_id_with_epoch(unix_ms: i64, epoch: i64) -> Result<i64, Error> {
     match unix_ms.checked_sub(epoch) {
         Some(ts) if (0..=MAX_TIMESTAMP).contains(&ts) => Ok(ts << (NODE_BITS + SEQUENCE_BITS)),
@@ -464,42 +495,44 @@ pub fn first_id_at(unix_ms: i64) -> Result<i64, Error> {
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 type StartFn = Box<dyn Fn() -> u32 + Send + Sync>;
 
-const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
-
 /// Where the sequence starts in each new millisecond.
 enum SequenceStart {
-    /// SplitMix64 over a per-generator atomic counter, seeded from the OS.
-    /// Lock-free, fast, and independent per generator. Sequence starts are
-    /// not secret, so a non-cryptographic generator is enough.
-    Random(AtomicU64),
+    /// Read from the OS each time. Processes restored from one memory snapshot
+    /// would all repeat the output of a generator kept in memory.
+    Random,
     /// A user-supplied source (mainly for tests).
     Custom(StartFn),
 }
 
 impl SequenceStart {
-    fn random() -> SequenceStart {
-        let mut seed = [0u8; 8];
-        fill_random(&mut seed);
-        SequenceStart::Random(AtomicU64::new(u64::from_le_bytes(seed)))
-    }
-
     #[inline]
     fn draw(&self) -> i64 {
         let start = match self {
-            SequenceStart::Random(state) => {
-                let mut z = state
-                    .fetch_add(GOLDEN_GAMMA, Ordering::Relaxed)
-                    .wrapping_add(GOLDEN_GAMMA);
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                z ^= z >> 31;
-                // The top bits are the best mixed.
-                (z >> 52) as u32
+            SequenceStart::Random => {
+                let mut bytes = [0u8; 4];
+                fill_random(&mut bytes);
+                u32::from_le_bytes(bytes)
             }
             SequenceStart::Custom(f) => f(),
         };
         i64::from(start & u32::from(MAX_SEQUENCE))
     }
+}
+
+/// `(last_timestamp << 12) | sequence` of the last ID issued for one node, or `-1`.
+type Counter = Arc<AtomicI64>;
+
+fn new_counter() -> Counter {
+    Arc::new(AtomicI64::new(-1))
+}
+
+/// The counter for a node and epoch. Generators that share a node share its
+/// counter as well, so they never repeat each other's IDs. Entries stay for
+/// good: a generator created later must carry on from where the last one stopped.
+fn shared_counter(node: u16, epoch: i64) -> Counter {
+    static COUNTERS: Mutex<BTreeMap<(u16, i64), Counter>> = Mutex::new(BTreeMap::new());
+    let mut counters = COUNTERS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(counters.entry((node, epoch)).or_insert_with(new_counter))
 }
 
 /// A thread-safe, lock-free Entity ID generator.
@@ -526,8 +559,7 @@ pub struct Entity {
     epoch: i64,
     clock: Option<Clock>,
     start: SequenceStart,
-    /// `(last_timestamp << 12) | sequence` of the last issued ID, or `-1`.
-    state: AtomicI64,
+    state: Counter,
 }
 
 impl fmt::Debug for Entity {
@@ -596,9 +628,8 @@ impl EntityBuilder {
     /// millisecond. Only the low 12 bits are used.
     ///
     /// It is called exactly once each time the clock moves on to a new
-    /// millisecond, and never otherwise. The default is a fast random
-    /// generator (SplitMix64) seeded from the OS for each generator. This is
-    /// mainly useful in tests, to make IDs reproducible.
+    /// millisecond, and never otherwise. The default is random bytes from the
+    /// OS. This is mainly useful in tests, to make IDs reproducible.
     ///
     /// Under heavy contention from several threads, a drawn start can be
     /// discarded when another thread wins the race to the new millisecond.
@@ -644,15 +675,21 @@ impl EntityBuilder {
         if !(0..=MAX_EPOCH).contains(&self.epoch) {
             return Err(Error::InvalidEpoch(self.epoch));
         }
+        // With its own clock or start, a generator keeps to itself, so tests stay predictable.
+        let state = if self.clock.is_none() && self.start.is_none() {
+            shared_counter(node, self.epoch)
+        } else {
+            new_counter()
+        };
         Ok(Entity {
             node,
             epoch: self.epoch,
             clock: self.clock,
             start: match self.start {
                 Some(f) => SequenceStart::Custom(f),
-                None => SequenceStart::random(),
+                None => SequenceStart::Random,
             },
-            state: AtomicI64::new(-1),
+            state,
         })
     }
 }
@@ -807,7 +844,7 @@ impl Entity {
 }
 
 fn is_well_formed(id: &str, prefix: Option<&str>) -> bool {
-    match decode(id) {
+    match decode_parts(id) {
         Ok((found, _, _)) => prefix.map_or(true, |want| found == want),
         Err(_) => false,
     }

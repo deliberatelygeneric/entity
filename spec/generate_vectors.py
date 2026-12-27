@@ -130,6 +130,43 @@ invalid_prefixes = [
     "\u00fcser",
 ]
 
+# decode(prefix, id) accepts only a normal ID with exactly that prefix.
+# "invalid_prefix" is about the prefix passed in, "invalid_id" about the ID.
+key = "0JEZkG9znAe" + "0123456789ABCDEFGHIJKL"
+decode_errors = [
+    {"reason": reason, "prefix": prefix, "id": id, "error": error}
+    for reason, prefix, id, error in [
+        ("another type", "user", "order_0JEZkG9znAe", "invalid_id"),
+        ("only the start of the prefix", "api", "api_key_0JEZkG9znAe", "invalid_id"),
+        ("only the end of the prefix", "key", "api_key_0JEZkG9znAe", "invalid_id"),
+        ("more than the prefix", "api_key", "key_0JEZkG9znAe", "invalid_id"),
+        ("a secret ID", "api_key", "api_key_" + key, "invalid_id"),
+        ("upper case prefix in the ID", "user", "USER_0JEZkG9znAe", "invalid_id"),
+        ("no prefix in the ID", "user", "0JEZkG9znAe", "invalid_id"),
+        ("empty ID", "user", "", "invalid_id"),
+        ("too short", "user", "user_0JEZkG9znA", "invalid_id"),
+        ("too long", "user", "user_0JEZkG9znAe0", "invalid_id"),
+        ("character outside base62", "user", "user_0JEZkG9znA-", "invalid_id"),
+        ("line break after the ID", "user", "user_0JEZkG9znAe\n", "invalid_id"),
+        ("value above 2^63 - 1", "user", "user_AzL8n0Y58m8", "invalid_id"),
+        ("invalid prefix", "User", "User_0JEZkG9znAe", "invalid_prefix"),
+        ("empty prefix", "", "_0JEZkG9znAe", "invalid_prefix"),
+        ("prefix with its underscore", "user_", "user_0JEZkG9znAe", "invalid_prefix"),
+        ("arguments swapped", "api_key_" + key, "api_key", "invalid_prefix"),
+    ]
+]
+for v in valid:
+    if not v["secret"]:
+        assert entityid.decode(v["prefix"], v["id"]) == int(v["value"])
+for v in decode_errors:
+    try:
+        entityid.decode(v["prefix"], v["id"])
+    except entityid.EntityError as e:
+        assert e.code == v["error"], v
+        assert "0JEZkG9znA" not in str(e), "error message leaks the ID"
+        continue
+    raise SystemExit(f"expected decode to fail: {v}")
+
 base62 = [
     {"value": str(v), "encoded": encode("x", v)[2:]}
     for v in [0, 1, 9, 10, 35, 36, 61, 62, 3843, 3844, 2**32, 2**53 - 1, 2**53, 2**62, MAX_VALUE]
@@ -182,6 +219,7 @@ doc = {
     "valid": valid,
     "invalid": invalid,
     "invalid_prefixes": invalid_prefixes,
+    "decode_errors": decode_errors,
     "base62": base62,
     "first_ids": first_ids,
     "invalid_timestamps": invalid_timestamps,
