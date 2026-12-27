@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
-using System.Security.Cryptography;
 
 namespace DeliberatelyGeneric;
 
@@ -70,7 +69,7 @@ internal static class Codec
         Span<byte> bytes = stackalloc byte[SecretLength + 10];
         while (!chars.IsEmpty)
         {
-            RandomNumberGenerator.Fill(bytes);
+            SystemRandom.Fill(bytes);
             int n = 0;
             foreach (byte b in bytes)
             {

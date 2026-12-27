@@ -134,7 +134,13 @@ public sealed class EntityGenerator
 
     // Random bits are read each time. Processes restored from one memory snapshot (such as SnapStart) would all
     // repeat the output of a generator kept in memory.
-    private int NextStart() => _start?.Invoke() ?? RandomNumberGenerator.GetInt32(Codec.MaxSequence + 1);
+    private int NextStart()
+    {
+        if (_start is not null) return _start();
+        Span<byte> bytes = stackalloc byte[2];
+        SystemRandom.Fill(bytes);
+        return BitConverter.ToUInt16(bytes);
+    }
 
     /// <summary>Returns a new ID such as <c>user_0JEZkG9znAe</c>.</summary>
     /// <exception cref="EntityException">The prefix is invalid, or as <see cref="NextId"/>.</exception>

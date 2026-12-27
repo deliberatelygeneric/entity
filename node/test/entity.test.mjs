@@ -1,5 +1,6 @@
 import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import * as entityid from "../dist/esm/index.js";
@@ -7,6 +8,8 @@ import * as entityid from "../dist/esm/index.js";
 const { ALPHABET, DEFAULT_EPOCH, MAX_VALUE, Entity, EntityError } = entityid;
 
 const VECTORS = JSON.parse(readFileSync(new URL("../../spec/vectors.json", import.meta.url), "utf8"));
+
+const ENTRY = new URL("../dist/esm/index.js", import.meta.url).href;
 
 const fixed = (ms) => () => ms;
 const zero = () => 0;
@@ -512,13 +515,40 @@ test("generators with one node never repeat each other", () => {
 test("every millisecond reads fresh random bytes", () => {
   // State kept in memory would be repeated by every process restored from one snapshot.
   const g = new Entity({ node: 1, clock: steppingClock() });
-  g.nextId();
+  const real = crypto.getRandomValues;
+  let reads = 0;
+  crypto.getRandomValues = function (array) {
+    reads++;
+    return real.call(crypto, array);
+  };
+  try {
+    for (let i = 0; i < 3; i++) g.nextId();
+    assert.equal(reads, 3);
+  } finally {
+    crypto.getRandomValues = real;
+  }
+});
+
+test("processes restored from one snapshot make different IDs", { skip: process.platform !== "linux" }, () => {
+  // Node keeps its random state in memory, so every copy gets the same values from it.
   const real = crypto.getRandomValues;
   crypto.getRandomValues = (array) => array.fill(0xabc);
   try {
-    assert.deepEqual([seq(g), seq(g), seq(g)], [0xabc, 0xabc, 0xabc]);
+    const secrets = Array.from({ length: 3 }, () => entityid.secret("k").slice(-22));
+    assert.equal(new Set(secrets).size, 3);
+    const g = new Entity({ node: 1, clock: steppingClock() });
+    const starts = Array.from({ length: 8 }, () => seq(g));
+    assert.ok(new Set(starts).size > 1, `${starts}`);
   } finally {
     crypto.getRandomValues = real;
+  }
+});
+
+test("works where the operating system's random source can't be read", () => {
+  // Node before 20.16 has no process.getBuiltinModule. Deno would ask for permission, so it isn't tried there.
+  for (const setup of ["delete process.getBuiltinModule", "globalThis.Deno = {}; process.getBuiltinModule = () => { throw 1 }"]) {
+    const code = `${setup}; const { secret, parse } = await import(${JSON.stringify(ENTRY)}); console.log(parse(secret("k")).secret)`;
+    assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" }), "true\n");
   }
 });
 
