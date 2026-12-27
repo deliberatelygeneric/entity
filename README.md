@@ -137,16 +137,17 @@ and you can use that first part to look it up in your database. See
 
 ## Can two IDs ever be the same?
 
-**Not from the same generator.** A generator never produces the same ID twice,
-even if you create millions per second or the system clock jumps backwards.
-It carries on from where it was instead of repeating itself.
+**Not from the same process.** A process never makes the same ID twice, even if you
+create millions per second or the system clock jumps backwards. It carries on from
+where it was instead of repeating itself. IDs with different prefixes are never the
+same either.
 
-**Across several generators, it depends on the node number.** Each running copy
+**Across several processes, it depends on the node number.** Each running copy
 of your app has a node number from 0 to 1023, and that number is written into
-every ID it makes. Two generators with different node numbers never make the
+every ID it makes. Two processes with different node numbers never make the
 same ID.
 
-If two generators share a node number, a duplicate is possible. It needs both to
+If two processes share a node number, a duplicate is possible. It needs both to
 make IDs in the same millisecond, with counters that overlap. The counter starts
 at a random point between 0 and 4,095 in each new millisecond, so how likely that
 is depends on how busy they are:
@@ -157,36 +158,70 @@ is depends on how busy they are:
 | 10                                      | about 0.5%                                |
 | 100                                     | about 5%                                  |
 
-If you don't set a node number, each generator picks one at random. That's fine
+If you don't set a node number, each process picks one at random. That's fine
 for one server or a few that aren't very busy. With more, the chance that some
 two of them pick the same number grows:
 
-| Generators running at once | Chance two share a node number |
-|----------------------------|--------------------------------|
-| 2                          | 0.1%                           |
-| 10                         | 4.3%                           |
-| 40                         | 54%                            |
+| Processes running at once | Chance two share a node number |
+|---------------------------|--------------------------------|
+| 2                         | 0.1%                           |
+| 10                        | 4.3%                           |
+| 40                        | 54%                            |
 
-**To rule this out, give each process its own number** from 0 to 1023:
+Some platforms start afresh for every request, such as PHP-FPM, so nearly every ID
+has a new random node number. What counts there is how many IDs of one type you make:
+
+| IDs per second, all day | Duplicates to expect  |
+|-------------------------|-----------------------|
+| 1                       | one every 270 years   |
+| 10                      | one every 2 to 3 years |
+| 100                     | about 3 a month       |
+| 1,000                   | about 10 a day        |
+
+Whatever you choose, **keep a `PRIMARY KEY` or `UNIQUE` constraint** in your database,
+as with any ID. A duplicate is then an error you can handle, never two rows with one ID.
+
+### How to rule duplicates out
+
+**Give each process its own number** from 0 to 1023:
 
 ```sh
 ENTITY_NODE_ID=7 python app.py
 ```
 
 See [setting node numbers](#set-node-numbers-in-docker-and-kubernetes) for
-Docker and Kubernetes examples. With distinct numbers, three cases can still
+Docker and Kubernetes examples. With distinct numbers, two cases can still
 produce a duplicate:
 
-- **Several generators in one process.** Each one you create reads the same
-  `ENTITY_NODE_ID`. Create one and share it, or give each its own `node`.
 - **Several workers in one container or service.** They all read the same
   `ENTITY_NODE_ID`. See the note below.
 - **A restart while the clock is behind.** After an extreme burst (more than
-  4,096 IDs in a millisecond) a generator's timestamps run slightly ahead of the
+  4,096 IDs in a millisecond) a process's timestamps run slightly ahead of the
   clock, and a system clock can be set back. A process that restarts with the
   same number in that window doesn't know which IDs were already used.
 
-So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
+**Or let PostgreSQL make the numbers.** Every connection then uses one shared counter,
+so it doesn't matter how many servers, workers or requests you have. It takes
+[one function](postgres/#let-the-database-make-the-ids):
+
+```sql
+CREATE TABLE users (id BIGINT PRIMARY KEY DEFAULT entity_next_id(), email TEXT NOT NULL);
+```
+
+**Or try again when it happens.** If you can't do either, make a new ID when the
+database already has the one you made. This works in PostgreSQL and SQLite:
+
+```python
+def create_user(email: str) -> str:
+    while True:
+        key = entityid.next_id()
+        row = db.fetch_one(
+            "INSERT INTO users (id, email) VALUES (%s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
+            (key, email),
+        )
+        if row is not None:                  # None: that ID was taken
+            return entityid.encode("user", key)
+```
 
 > **Does your server run several workers** (Gunicorn, Uvicorn, uWSGI, Celery,
 > Puma, Unicorn, PHP-FPM, Node's `cluster`, PM2)? They all get the same
@@ -199,9 +234,11 @@ So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
 > don't detect a fork: there, create the generator after forking.
 >
 > **Restoring many processes from one memory snapshot** (CRIU, CRaC, SnapStart)?
-> Create the generator after the restore, in every language. That alone may not be
-> enough: the runtime's own random generator is part of the snapshot too, so check
-> that your platform reseeds it before you make secret IDs.
+> Create the generator after the restore, in every language, or every copy has the
+> same node number. The runtime's own random generator is part of the snapshot too,
+> so check that your platform reseeds it before you make secret IDs. AWS Lambda
+> SnapStart [does](https://docs.aws.amazon.com/lambda/latest/dg/snapstart-uniqueness.html)
+> for Java, Python and .NET.
 
 ## Can someone guess an ID?
 
@@ -269,13 +306,15 @@ normal ID is 44 characters. Use the same type for columns that refer to the ID.
 #### Use IDs in SQL
 
 With a `BIGINT` column, a support ticket about `user_0JEZkG9znAe` doesn't match
-anything you see in the table. For PostgreSQL there are [two small functions](postgres/)
+anything you see in the table. For PostgreSQL there are [small functions](postgres/)
 that convert between the two, so you can use the ID as it is:
 
 ```sql
 SELECT * FROM users WHERE id = entity_decode('user_0JEZkG9znAe');
 SELECT entity_encode('user', id), email FROM users;
 ```
+
+A third one [makes new IDs](#how-to-rule-duplicates-out) in the database.
 
 ### Accept an ID from a request
 
@@ -847,7 +886,7 @@ Every ID is one 63-bit number, written as 11 characters:
 - **Node:** keeps different processes apart
   ([why it matters](#can-two-ids-ever-be-the-same)).
 - **Counter:** up to 4,096 IDs per millisecond per process, about 4 million per
-  second. Each new millisecond it starts at a random point, which makes
+  second. Each new millisecond it starts at a new random point, which makes
   [duplicates](#can-two-ids-ever-be-the-same) far less likely when two
   processes share a node, and hides how many IDs you make each millisecond.
 
