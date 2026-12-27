@@ -46,7 +46,7 @@ Pass `sequenceStart: () => 0` in tests for fully predictable IDs. A generator wi
 own `clock` or `sequenceStart` has its own counter.
 
 - Zero dependencies, ships ESM and CommonJS with type declarations.
-- Works in Node.js 20+ and modern browsers (uses `crypto.getRandomValues`).
+- Works in Node.js 20+ and modern browsers (uses `crypto.getRandomValues`, and on Linux the kernel's random bytes as well).
 - The node ID comes from the `node` option, else `ENTITY_NODE_ID`, else a random value.
   Worker threads, `cluster` workers and PM2 instances each have their own counter but read the same `ENTITY_NODE_ID`:
   leave it unset there, or give each its own `node`.

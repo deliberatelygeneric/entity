@@ -238,17 +238,59 @@ function randomSource(): RandomSource {
   throw new EntityError("no secure random source (globalThis.crypto.getRandomValues) available", "no_random_source");
 }
 
+type FileSystem = {
+  openSync(path: string, flags: string): number;
+  readSync(fd: number, buffer: ArrayBufferView): number;
+};
+type Runtime = {
+  Deno?: unknown;
+  process?: { platform?: string; getBuiltinModule?(id: string): FileSystem };
+};
+let readKernel: ((buffer: ArrayBufferView) => void) | null | undefined;
+
+/**
+ * A reader for the Linux kernel's random bytes, or null where there is none: on
+ * other systems, in browsers and in Node before 20.16.
+ */
+function kernelReader(): ((buffer: ArrayBufferView) => void) | null {
+  const { Deno, process } = globalThis as Runtime;
+  // Deno would ask the user for permission to read the file.
+  if (Deno || process?.platform !== "linux" || !process.getBuiltinModule) return null;
+  try {
+    const fs = process.getBuiltinModule("node:fs");
+    const fd = fs.openSync("/dev/urandom", "r"); // stays open, for speed
+    return (buffer) => void fs.readSync(fd, buffer);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fill both arrays, which have the same length, and leave the result in the first.
+ *
+ * Node keeps its random state in memory, so processes restored from one snapshot
+ * get the same values from it. The kernel's bytes differ in each. Combining the
+ * two is never weaker than either.
+ */
+function fillRandom(values: Uint16Array, kernel: Uint16Array): void {
+  randomSource().getRandomValues(values);
+  if (readKernel === undefined) readKernel = kernelReader();
+  if (!readKernel) return;
+  readKernel(kernel);
+  for (let i = 0; i < values.length; i++) values[i] ^= kernel[i];
+}
+
 // Refilled for every secret. Keeping spare bytes for later would be faster, but
 // processes started from one Node startup snapshot would then share them.
 const scratch = new Uint16Array(SECRET_LENGTH / 2 + 5);
+const kernelScratch = new Uint16Array(scratch.length);
 
 /** `SECRET_LENGTH` random characters, two at a time. */
 function randomSecret(): string {
-  const source = randomSource();
   let out = "";
   let pairs = 0;
   for (;;) {
-    source.getRandomValues(scratch);
+    fillRandom(scratch, kernelScratch);
     for (let i = 0; i < scratch.length; i++) {
       const r = scratch[i];
       if (r >= PAIR_LIMIT) continue; // no modulo bias
@@ -387,6 +429,7 @@ function randomNode(): number {
 }
 
 const startBuffer = new Uint16Array(1);
+const kernelStartBuffer = new Uint16Array(1);
 
 /**
  * Where the sequence starts in a new millisecond. Fetched each time, because
@@ -394,7 +437,7 @@ const startBuffer = new Uint16Array(1);
  * generator kept in memory.
  */
 function randomStart(): number {
-  randomSource().getRandomValues(startBuffer);
+  fillRandom(startBuffer, kernelStartBuffer);
   return startBuffer[0];
 }
 

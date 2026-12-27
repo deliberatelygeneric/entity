@@ -240,6 +240,20 @@ public class GeneratorTests
     }
 
     [Fact]
+    public void Processes_restored_from_one_snapshot_get_different_random_bytes()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // .NET keeps its random state in memory, so every copy gets the same bytes from it: here, zeros.
+        var seen = new HashSet<string> { Convert.ToHexString(new byte[32]) };
+        for (int i = 0; i < 3; i++)
+        {
+            byte[] bytes = new byte[32];
+            SystemRandom.MixInKernelBytes(bytes);
+            Assert.True(seen.Add(Convert.ToHexString(bytes)));
+        }
+    }
+
+    [Fact]
     public void Messages_have_no_control_characters()
     {
         var e = Assert.Throws<EntityException>(() => Entities.Encode("user\nFAKE LOG LINE", 1));
