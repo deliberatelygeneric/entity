@@ -365,6 +365,7 @@ jobs:
           | Java | \`io.github.deliberatelygeneric:entityid:$VERSION\` |
           | C# | \`dotnet add package EntityId --version $VERSION\` |
           | Ruby | \`gem install entityid -v $VERSION\` |
+          | PHP | \`composer require deliberatelygeneric/entityid:$VERSION\` ([from this repository](https://github.com/$GITHUB_REPOSITORY/tree/v$VERSION/php#install)) |
           | C++ | CMake \`FetchContent\` with \`GIT_TAG v$VERSION\` |
           EOF
           gh release create "v$VERSION" --title "Entity $VERSION" --notes-file notes.md --verify-tag

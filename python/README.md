@@ -35,8 +35,9 @@ ids.generate("user")                     # "user_09lnvBHUqFE"
 
 - The node comes from `node=`, else `ENTITY_NODE_ID`, else a random value. An invalid `ENTITY_NODE_ID` is an error on
   first use.
-- **Forking servers** (Gunicorn, uWSGI): each worker picks its own random node after the fork. A node set explicitly or
-  through `ENTITY_NODE_ID` is shared by every worker. See
+- **Servers with several workers** (Gunicorn, Uvicorn, uWSGI, Celery): each worker picks its own random node, also after
+  a fork. A node set explicitly or through `ENTITY_NODE_ID` is shared by every worker, so leave it unset or create a
+  generator per worker. See
   [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
 - Failures raise `EntityError` (a `ValueError`) with a `code` such as `"invalid_id"`. Messages never contain the ID
   being parsed.

@@ -45,7 +45,8 @@ Pass `sequenceStart: () => 0` in tests for fully predictable IDs.
 - Zero dependencies, ships ESM and CommonJS with type declarations.
 - Works in Node.js 20+ and modern browsers (uses `crypto.getRandomValues`).
 - The node ID comes from the `node` option, else `ENTITY_NODE_ID`, else a random value.
-  Each worker thread loads its own module instance, so give workers distinct nodes.
+  Worker threads, `cluster` workers and PM2 instances each have their own generator but read the same `ENTITY_NODE_ID`:
+  leave it unset there, or give each its own `node`.
 - Every error is an `EntityError` with a `code` such as `"invalid_id"`.
 - Optional prefix types: `const id: Id<"user"> = generate("user")` makes the compiler reject other IDs, and
   `isValid<"user">(input, "user")` turns a checked string into an `Id<"user">`.

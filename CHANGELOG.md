@@ -22,6 +22,15 @@ Versioning rules for Entity:
 - **PHP** (8.3+) implementation. It isn't on Packagist yet; its README shows how
   to install it from GitHub.
 
+### Fixed
+
+- README: a plain `TEXT` column isn't enough to store IDs as text. IDs that differ
+  only in upper and lower case are different IDs, but MySQL's default settings treat
+  them as equal, and some PostgreSQL settings sort them out of order. The README now
+  gives a safe column type for each database. IDs stored as a `BIGINT` aren't affected.
+- README: `ENTITY_NODE_ID` reaches every worker in a container, so setting it for a
+  server with several workers makes duplicates more likely, not less.
+
 ## [1.2.1] - 2026-12-23
 
 ### Added
