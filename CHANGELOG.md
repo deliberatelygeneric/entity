@@ -17,6 +17,16 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+### Security
+
+- Node and C#: on Linux, processes restored from one memory snapshot (such as
+  CRIU's) made secret IDs with the same random part. Both take their random bytes
+  from OpenSSL, which keeps its state in memory. The kernel's random bytes are now
+  mixed in, so every copy differs. If you made secret IDs in processes restored that
+  way, replace them. The other languages weren't affected, and AWS says that .NET's
+  random generator is safe with SnapStart on its own Lambda runtimes. In Node the fix
+  needs version 20.16 or newer.
+
 ### Added
 
 - **PHP** (8.3+) implementation, on Packagist as `deliberatelygeneric/entityid`.
@@ -41,8 +51,7 @@ Versioning rules for Entity:
     counter, so test IDs don't change.
   - The counter's random start is read from the operating system in each new
     millisecond, instead of from a generator kept in memory. Processes copied from one
-    memory image (a fork in C++ or Rust, or a snapshot such as Lambda SnapStart) used
-    to make the same IDs.
+    memory image (a fork in C++ or Rust, or a snapshot) used to make the same IDs.
 
 ### Fixed
 

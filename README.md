@@ -235,10 +235,14 @@ def create_user(email: str) -> str:
 >
 > **Restoring many processes from one memory snapshot** (CRIU, CRaC, SnapStart)?
 > Create the generator after the restore, in every language, or every copy has the
-> same node number. The runtime's own random generator is part of the snapshot too,
-> so check that your platform reseeds it before you make secret IDs. AWS Lambda
-> SnapStart [does](https://docs.aws.amazon.com/lambda/latest/dg/snapstart-uniqueness.html)
-> for Java, Python and .NET.
+> same node number. Two copies then make the same ID about once in every 4,096
+> times that both make one in the same millisecond.
+>
+> Secret IDs stay different in each copy, because Linux supplies fresh random bytes
+> for each one. Node needs version 20.16 or newer for this. A snapshot of a whole
+> virtual machine copies Linux's random generator as well, so check that your
+> platform reseeds it. AWS Lambda SnapStart
+> [does](https://docs.aws.amazon.com/lambda/latest/dg/snapstart-uniqueness.html).
 
 ## Can someone guess an ID?
 

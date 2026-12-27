@@ -360,7 +360,10 @@ return (last << 22) | (node << 12) | sequence
   forked child SHOULD re-draw a random node, so workers don't all inherit the same
   one. Nodes set explicitly stay as they are.
 - **Copied memory.** Random bytes for secrets MUST NOT be fetched ahead and kept
-  for later IDs: processes started from one snapshot would share them. A
+  for later IDs: processes started from one snapshot would share them. Some secure
+  random sources keep their own state in memory, such as OpenSSL's, which Node and
+  .NET use on Linux. Where the operating system's bytes can be read directly,
+  implementations MUST use them, alone or combined with such a source. A
   generator SHOULD NOT be copyable where the language makes that easy.
 - **Never blocks.** On sequence overflow, or if the wall clock moves backwards,
   the generator borrows the next millisecond instead of sleeping. Under
