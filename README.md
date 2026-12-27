@@ -42,6 +42,7 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 ## Contents
 
 - [Install](#install)
+- [Why not a UUID?](#why-not-a-uuid)
 - [Normal IDs and secret IDs](#normal-ids-and-secret-ids)
 - [Can two IDs ever be the same?](#can-two-ids-ever-be-the-same)
 - [Can someone guess an ID?](#can-someone-guess-an-id)
@@ -62,7 +63,37 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
 | C# (.NET 10+) | `dotnet add package EntityId`                              |
 | Ruby 3.3+  | `gem install entityid`                                        |
-| PHP 8.3+   | [`composer require`](php/#install), from this repository      |
+| PHP 8.3+   | `composer require deliberatelygeneric/entityid`               |
+
+## Why not a UUID?
+
+A UUID is a good default, and sometimes the better choice. Entity is for IDs that
+people see and handle: it says what the ID is for, it's about half as long, and it
+takes half the space in your database.
+
+These were all made in the same millisecond:
+
+|                 | Example                                | Says what it's for | Length      | In a database | Made in many places without setup | Upper and lower case |
+|-----------------|----------------------------------------|--------------------|-------------|---------------|-----------------------------------|----------------------|
+| **Entity**      | `user_0JEZkG9znAe`                     | ✅                 | 11 + prefix | 8 bytes       | ⚠️ a few places ([why](#can-two-ids-ever-be-the-same)) | ⚠️ matters |
+| **UUIDv7**      | `01a2937c-ed4e-73c7-aa5f-19c4e08b7d31` | ❌                 | 36          | 16 bytes      | ✅                                | doesn't matter       |
+| **ULID**        | `01MA9QSVAEBCESWFVT5H7610EK`           | ❌                 | 26          | 16 bytes      | ✅                                | doesn't matter       |
+| **TypeID**      | `user_01ma9qsvaeef3tmqrsrkg8pz9h`      | ✅                 | 26 + prefix | 16 bytes      | ✅                                | always lower case    |
+| **Snowflake**   | `2134631432479735808`                  | ❌                 | up to 19    | 8 bytes       | ❌ each machine needs a number    | digits only          |
+
+All five sort by creation time and show it to anyone who looks. Entity's number is
+laid out like a Snowflake's. What it adds is the type, the short text, secret IDs
+and the same behaviour in every language.
+
+**Choose something else when:**
+
+- **IDs are made in many places that can't be numbered**, such as phones, browsers
+  or hundreds of serverless functions. Use a UUIDv7, which has 74 random bits to
+  keep them apart.
+- **Upper and lower case can get lost:** file names on Windows and macOS, host
+  names, or IDs read out over the phone. Use a ULID or TypeID.
+- **Nobody may see when something was created.** Use a UUIDv4, which is random.
+- **Your tools expect a UUID**, or you already have UUIDs and they work well.
 
 ## Normal IDs and secret IDs
 
@@ -235,20 +266,31 @@ could find the other. Choose a column type that compares the exact characters:
 `ORDER BY id` then means "oldest first", as it does for numbers. The longest
 normal ID is 44 characters. Use the same type for columns that refer to the ID.
 
+#### Use IDs in SQL
+
+With a `BIGINT` column, a support ticket about `user_0JEZkG9znAe` doesn't match
+anything you see in the table. For PostgreSQL there are [two small functions](postgres/)
+that convert between the two, so you can use the ID as it is:
+
+```sql
+SELECT * FROM users WHERE id = entity_decode('user_0JEZkG9znAe');
+SELECT entity_encode('user', id), email FROM users;
+```
+
 ### Accept an ID from a request
 
-Check the ID's type *before* touching the database. A malformed ID, or an
-`order_…` sent where a `user_…` was expected, is rejected straight away.
+`decode` turns an ID back into its number, and only accepts the type you name. A
+malformed ID, or an `order_…` sent where a `user_…` was expected, is an error, so it
+never reaches the database.
 
 ```python
 def get_user(user_id: str):
-    if not entityid.is_valid(user_id, "user"):
-        raise NotFound("No such user")        # wrong type or malformed
-    parsed = entityid.parse(user_id)
-    if parsed.secret:
-        raise NotFound("No such user")        # a normal ID with extra characters
+    try:
+        key = entityid.decode("user", user_id)   # 260387289985089536
+    except entityid.EntityError:
+        raise NotFound("No such user")           # another type, or malformed
 
-    row = db.fetch_one("SELECT * FROM users WHERE id = %s", (parsed.value,))
+    row = db.fetch_one("SELECT * FROM users WHERE id = %s", (key,))
     if row is None:
         raise NotFound("No such user")
     return row
@@ -258,22 +300,48 @@ def get_user(user_id: str):
 <summary>TypeScript</summary>
 
 ```ts
-import { encode, isValid, parse } from "@deliberatelygeneric/entityid";
+import { decode, encode } from "@deliberatelygeneric/entityid";
 
 app.get("/users/:id", async (req, res) => {
-  if (!isValid(req.params.id, "user")) return res.status(404).send("No such user");
-  const { value, secret } = parse(req.params.id); // value is a bigint
-  if (secret) return res.status(404).send("No such user");
+  let key: bigint;
+  try {
+    key = decode("user", req.params.id);
+  } catch {
+    return res.status(404).send("No such user"); // another type, or malformed
+  }
 
-  const user = await db.users.findById(value);
+  const user = await db.users.findById(key);
   if (!user) return res.status(404).send("No such user");
   res.json({ ...user, id: encode("user", user.id) }); // JSON can't hold a bigint
 });
 ```
 </details>
 
-`is_valid` accepts normal and secret IDs. Checking `secret` as well means each user
-has exactly one accepted ID, which matters if you cache or rate-limit by the text.
+`decode` turns down secret IDs too, so each user has exactly one accepted ID. That
+matters if you cache or rate-limit by the text. `is_valid` and `parse` accept both
+kinds: they're for when you don't know what you'll get, or for keys, as below.
+
+#### Check IDs in an API definition
+
+OpenAPI and JSON Schema can turn down a wrong ID before it reaches your code:
+
+```yaml
+components:
+  schemas:
+    UserId:
+      type: string
+      pattern: '^user_[0-9A][0-9A-Za-z]{10}$'
+      example: user_0JEZkG9znAe
+```
+
+For an ID of any type, use this pattern with a `maxLength` of 44:
+
+```
+^[a-z][a-z0-9]*(_[a-z0-9]+)*_[0-9A][0-9A-Za-z]{10}$
+```
+
+Still use `decode` in your code. It also turns down the few texts that fit the pattern
+but stand for a number too big to be an ID.
 
 ### Issue and check API keys
 
@@ -342,6 +410,33 @@ export async function checkApiKey(key: string): Promise<bigint | null> {
 ```
 </details>
 
+#### Spot leaked keys
+
+Keys end up in code and chat by accident. A secret ID always has the same shape, so a
+scanner can find it. For [Gitleaks](https://github.com/gitleaks/gitleaks), put this in
+`.gitleaks.toml`:
+
+```toml
+[extend]
+useDefault = true
+
+[[rules]]
+id = "acme-api-key"
+description = "Acme API key"
+regex = '''\b(acme_key_[0-9A][0-9A-Za-z]{32})\b'''
+keywords = ["acme_key_"]
+```
+
+GitHub's secret scanning can look for `acme_key_[0-9A][0-9A-Za-z]{32}` as a
+[custom pattern](https://docs.github.com/en/code-security/secret-scanning/using-advanced-secret-scanning-and-push-protection-features/custom-patterns/defining-custom-patterns-for-secret-scanning).
+
+Two tips for a key's prefix:
+
+- **Put your product's name in it**, such as `acme_key`. Whoever finds one then knows
+  whose it is.
+- **Don't copy another company's**, such as `sk_live`. Scanners will report your key as
+  theirs.
+
 ### Newest first, pagination and "created on"
 
 Because IDs grow over time, the ID *is* the creation order. Often you don't
@@ -368,6 +463,25 @@ start = entityid.first_id_at(datetime(2026, 1, 1, tzinfo=timezone.utc))  # 13227
 end = entityid.first_id_at(datetime(2027, 1, 1, tzinfo=timezone.utc))
 db.fetch_all("SELECT * FROM users WHERE id >= %s AND id < %s", (start, end))  # created in 2026
 ```
+
+### See what's in an ID
+
+The Python package has a command for it, handy when an ID turns up in a log or a
+support ticket:
+
+```console
+$ python -m entityid user_0JEZkG9znAe
+type     user
+kind     normal ID
+created  2026-12-20 12:46:07.694 UTC
+number   260387289985089536
+node     360
+counter  0
+```
+
+With [uv](https://docs.astral.sh/uv/), `uvx entityid user_0JEZkG9znAe` does the same
+without installing anything. For a key, leave the ID out and paste it when asked: that
+keeps it out of your shell's history. The random part is never shown.
 
 ### Set node numbers in Docker and Kubernetes
 
@@ -459,6 +573,7 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 | New secret ID              | `secret("api_key")`    | `secret("api_key")`     | `Secret("api_key")`      | `secret("api_key")?`                 |
 | New ID as a number         | `next_id()`            | `nextId()` (bigint)     | `NextID()` (int64)       | `next_id()?` (i64)                   |
 | Number → text              | `encode("user", n)`    | `encode("user", n)`     | `Encode("user", n)`      | `encode("user", n)?`                 |
+| Text → number, for one type | `decode("user", id)`  | `decode("user", id)`    | `Decode("user", id)`     | `decode("user", &id)?`               |
 | Text → parts               | `parse(id)`            | `parse(id)`             | `Parse(id)`              | `parse(id)?`                         |
 | Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`   | `IsValid(id, "user")`    | `is_valid(id, Some("user"))`         |
 | First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`       | `FirstIDAt(when)`        | `first_id_at(unix_ms)?`              |
@@ -470,6 +585,7 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 | New secret ID              | `secret("api_key")`    | `secret("api_key")`             | `Secret("api_key")`                   | `secret("api_key")`        | `secret('api_key')`       |
 | New ID as a number         | `next_id()` (int64_t)  | `nextId()` (long)               | `NextId()` (long)                     | `next_id`                  | `nextId()`                |
 | Number → text              | `encode("user", n)`    | `encode("user", n)`             | `Encode("user", n)`                   | `encode("user", n)`        | `encode('user', $n)`      |
+| Text → number, for one type | `decode("user", id)`  | `decode("user", id)`            | `Decode("user", id)`, `TryDecode("user", id, out n)` | `decode("user", id)` | `decode('user', $id)` |
 | Text → parts               | `parse(id)`            | `parse(id)`                     | `Parse(id)`, `TryParse(id, out p)`    | `parse(id)`                | `parse($id)`              |
 | Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`           | `IsValid(id, "user")`                 | `valid?(id, "user")`       | `isValid($id, 'user')`    |
 | First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`               | `FirstIdAt(when)`                     | `first_id_at(when)`        | `firstIdAt($when)`        |
@@ -493,6 +609,7 @@ entityid.generate("user")                       # 'user_0JEZkG9znAe'
 entityid.secret("api_key")                      # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 entityid.next_id()                              # 260387289985089536
 entityid.encode("user", 260387289985089536)     # 'user_0JEZkG9znAe'
+entityid.decode("user", "user_0JEZkG9znAe")     # 260387289985089536; any other type is an error
 
 p = entityid.parse("user_0JEZkG9znAe")
 p.prefix, p.value, p.node, p.sequence, p.secret  # ('user', 260387289985089536, 360, 0, False)
@@ -514,12 +631,13 @@ ids = entityid.Entity(node=7)                   # your own generator
 <summary><b>TypeScript / Node</b></summary>
 
 ```ts
-import { generate, secret, nextId, encode, parse, isValid, Entity, EntityError } from "@deliberatelygeneric/entityid";
+import { generate, secret, nextId, encode, decode, parse, isValid, Entity, EntityError } from "@deliberatelygeneric/entityid";
 
 generate("user");                    // "user_0JEZkG9znAe"
 secret("api_key");                   // "api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1"
 nextId();                            // 260387289985089536n (a bigint: too big for a JS number)
 encode("user", 260387289985089536n); // "user_0JEZkG9znAe"
+decode("user", "user_0JEZkG9znAe");  // 260387289985089536n; any other type is an error
 
 const p = parse("user_0JEZkG9znAe");
 // { prefix: "user", value: 260387289985089536n, timestamp: 1797770767694,
@@ -558,6 +676,7 @@ id, err := entity.Generate("user")        // "user_0JEZkG9znAe"
 key, err := entity.Secret("api_key")
 pk, err := entity.NextID()                // int64 for a BIGINT column
 s, err := entity.Encode("user", pk)
+n, err := entity.Decode("user", s)        // == pk; any other type is an error
 
 p, err := entity.Parse(id)                // p.Prefix, p.Value, p.Node, p.Sequence, p.Secret, p.Time()
 ok := entity.IsValid(id, "user")
@@ -577,6 +696,7 @@ let id = entityid::generate("user")?;          // "user_0JEZkG9znAe"
 let key = entityid::secret("api_key")?;
 let pk: i64 = entityid::next_id()?;
 let s = entityid::encode("user", pk)?;
+assert_eq!(entityid::decode("user", &s)?, pk); // any other type is an error
 
 let p = entityid::parse(&id)?;                 // p.prefix, p.value, p.node, p.sequence, p.secret, p.system_time()
 assert!(entityid::is_valid(&id, Some("user")));
@@ -598,6 +718,7 @@ std::string id  = entity::generate("user");   // "user_0JEZkG9znAe"
 std::string key = entity::secret("api_key");
 int64_t pk      = entity::next_id();
 std::string s   = entity::encode("user", pk);
+int64_t n       = entity::decode("user", s);  // == pk; any other type is an error
 
 entity::Parsed p = entity::parse(id);         // p.prefix, p.value, p.node, p.sequence, p.secret, p.time_point()
 bool ok = entity::is_valid(id, "user");
@@ -634,6 +755,7 @@ String id  = Entities.generate("user");     // "user_0JEZkG9znAe"
 String key = Entities.secret("api_key");
 long   pk  = Entities.nextId();
 String s   = Entities.encode("user", pk);
+long   n   = Entities.decode("user", s);    // == pk; any other type is an error
 
 Parsed p = Entities.parse(id);              // p.prefix(), p.value(), p.node(), p.isSecret(), p.instant()
 Entities.isValid(id, "user");               // true
@@ -661,6 +783,7 @@ string id  = Entities.Generate("user");     // "user_0JEZkG9znAe"
 string key = Entities.Secret("api_key");
 long   pk  = Entities.NextId();
 string s   = Entities.Encode("user", pk);
+long   n   = Entities.Decode("user", s);    // == pk; any other type is an error
 
 ParsedId p = Entities.Parse(id);            // p.Prefix, p.Value, p.Node, p.IsSecret, p.CreatedAt
 Entities.IsValid(id, "user");               // true
@@ -680,6 +803,7 @@ EntityId.generate("user")                   # => "user_0JEZkG9znAe"
 EntityId.secret("api_key")
 pk = EntityId.next_id
 EntityId.encode("user", pk)
+EntityId.decode("user", "user_0JEZkG9znAe") # => 260387289985089536; any other type is an error
 
 p = EntityId.parse("user_0JEZkG9znAe")      # p.prefix, p.value, p.node, p.secret?, p.time
 EntityId.valid?("user_0JEZkG9znAe", "user") # => true
@@ -700,6 +824,7 @@ EntityId::generate('user');                    // "user_0JEZkG9znAe"
 EntityId::secret('api_key');
 $pk = EntityId::nextId();
 EntityId::encode('user', $pk);
+EntityId::decode('user', 'user_0JEZkG9znAe');  // 260387289985089536; any other type is an error
 
 $p = EntityId::parse('user_0JEZkG9znAe');      // $p->prefix, $p->value, $p->node, $p->secret, $p->time()
 EntityId::isValid('user_0JEZkG9znAe', 'user'); // true

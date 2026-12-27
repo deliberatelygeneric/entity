@@ -5,11 +5,8 @@ See the [main README](https://github.com/deliberatelygeneric/entity#readme) for 
 
 ## Install
 
-It isn't on Packagist yet, so tell Composer where it lives first:
-
 ```sh
-composer config repositories.entity vcs https://github.com/deliberatelygeneric/entity
-composer require deliberatelygeneric/entityid:dev-main
+composer require deliberatelygeneric/entityid
 ```
 
 ## Usage
@@ -21,6 +18,7 @@ EntityId::generate('user');            // "user_0JEZkG9znAe"
 EntityId::secret('api_key');           // "api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1"
 EntityId::nextId();                    // 260387289985089536, for a BIGINT primary key
 EntityId::encode('user', 260387289985089536); // "user_0JEZkG9znAe"
+EntityId::decode('user', 'user_0JEZkG9znAe'); // 260387289985089536; any other type, or a secret ID, throws
 
 $id = EntityId::parse('org_09lnvBHUweI');
 $id->prefix;                           // "org"
@@ -59,7 +57,7 @@ $ids->generate('user');                // "user_09lnvBHUqFE"
   `ENTITY_NODE_ID` is an error on first use.
 - Failures throw `EntityException` (an `InvalidArgumentException`) whose `error` is an `ErrorCode` such as
   `ErrorCode::InvalidId`. Messages never contain the ID being parsed, and it is hidden from this library's stack frames.
-- `isValid` takes any value, so request input can go straight in. It accepts normal and secret IDs: check
+- For an ID you were sent, use `decode`. `isValid` takes any value, and accepts normal and secret IDs: check
   `parse($id)->secret` where only one kind is allowed.
 - Send raw integers to browsers as text (`encode`): they are too big for a JavaScript number.
 - No dependencies and no required extensions. Needs 64-bit PHP 8.3 or newer.

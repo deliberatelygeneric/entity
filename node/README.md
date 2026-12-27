@@ -8,12 +8,13 @@ npm install @deliberatelygeneric/entityid
 ```
 
 ```ts
-import { generate, secret, nextId, parse, isValid, encode, firstIdAt, Entity } from "@deliberatelygeneric/entityid";
+import { generate, secret, nextId, parse, isValid, encode, decode, firstIdAt, Entity } from "@deliberatelygeneric/entityid";
 
 generate("user");          // "user_0JEZkG9znAe"     sortable, 11-char body
 secret("api_key");         // "api_key_0JEZkG9znAfIaN1PBXkdEQE4FsRcXKZv1"
 nextId();                  // 132271570944028714n    for a BIGINT primary key
 encode("user", 132271570944028714n); // render a stored integer
+decode("user", "user_09lnvBHUweI");  // and back: any other type, or a secret ID, is an error
 
 parse("org_09lnvBHUweI");
 // { prefix: "org", value: 132271570944028714n, timestamp: 1767225600000,

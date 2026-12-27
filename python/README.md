@@ -15,6 +15,7 @@ user_id = entityid.generate("user")      # "user_0JEZkG9znAe"
 key = entityid.secret("api_key")         # "api_key_0JEZkG9znAe" + 22 random characters
 pk = entityid.next_id()                  # raw integer for a BIGINT primary key
 entityid.encode("user", pk)              # render a stored integer
+entityid.decode("user", user_id)         # and back: any other type, or a secret ID, is an error
 
 p = entityid.parse(user_id)              # prefix, value, timestamp, node, sequence, secret, datetime
 entityid.is_valid(user_id, "user")       # True
@@ -41,7 +42,9 @@ ids.generate("user")                     # "user_09lnvBHUqFE"
   [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
 - Failures raise `EntityError` (a `ValueError`) with a `code` such as `"invalid_id"`. Messages never contain the ID
   being parsed.
-- `is_valid` accepts normal and secret IDs. Check `.secret` where only one kind is allowed.
+- For an ID you were sent, use `decode`. `is_valid` accepts normal and secret IDs: check `.secret` where only one kind is
+  allowed.
+- `python -m entityid user_0JEZkG9znAe`, or `uvx entityid user_0JEZkG9znAe`, shows an ID's type and creation time.
 - Thread-safe, fully typed, no dependencies. Needs Python 3.10 or newer.
 
 Licensed under Apache-2.0.

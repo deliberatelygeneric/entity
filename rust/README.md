@@ -16,6 +16,8 @@ let id = entityid::generate("user")?;            // "user_0JEZkG9znAe"
 let key = entityid::secret("api_key")?;          // "api_key_0JEZkG9znAe" + 22 random chars
 let pk: i64 = entityid::next_id()?;              // raw value for a BIGINT column
 let rendered = entityid::encode("order", pk)?;   // "order_..."
+let back = entityid::decode("order", &rendered)?; // any other type, or a secret ID, is an error
+assert_eq!(back, pk);
 
 let from = entityid::first_id_at(1767225600000)?; // Unix ms, for WHERE id >= from
 

@@ -18,6 +18,8 @@ string id  = Entities.Generate("user");     // "user_0JEZkG9znAe"
 string key = Entities.Secret("api_key");    // "api_key_0JEZkG9znAe" + 22 random characters
 long   pk  = Entities.NextId();             // raw value for a BIGINT column
 string s   = Entities.Encode("user", pk);   // render a stored integer
+long   n   = Entities.Decode("user", s);    // and back: any other type, or a secret ID, throws
+Entities.TryDecode("user", input, out n);   // the same, but false for a bad ID
 
 ParsedId p = Entities.Parse(id);            // Prefix, Value, Timestamp, Node, Sequence, IsSecret, CreatedAt
 Entities.TryParse(input, out var parsed);   // the same, without throwing
@@ -42,7 +44,7 @@ ids.Generate("user");                       // "user_09lnvBHUqFE"
 - The node comes from `Node`, else `ENTITY_NODE_ID`, else a random value. An invalid `ENTITY_NODE_ID` is an
   error on first use. See [Can two IDs ever be the same?](https://github.com/deliberatelygeneric/entity#can-two-ids-ever-be-the-same)
 - Failures throw `EntityException` (an `ArgumentException`) with a `Code`. Messages never contain the ID being parsed.
-- `IsValid` accepts normal and secret IDs. Check `IsSecret` where only one kind is allowed.
+- For an ID you were sent, use `Decode` or `TryDecode`. `IsValid` accepts normal and secret IDs: check `IsSecret` where only one kind is allowed.
 - `FirstIdAt` takes a `DateTimeOffset`. A `DateTime` converts implicitly, and .NET treats one of unspecified kind as
   local time, so set its kind to UTC first.
 - Send IDs to browsers as text: JavaScript rounds a 63-bit JSON number.

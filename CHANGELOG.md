@@ -19,8 +19,17 @@ Versioning rules for Entity:
 
 ### Added
 
-- **PHP** (8.3+) implementation. It isn't on Packagist yet; its README shows how
-  to install it from GitHub.
+- **PHP** (8.3+) implementation, on Packagist as `deliberatelygeneric/entityid`.
+- `decode` (`Decode` in Go and C#) in every language: the inverse of `encode`, for
+  an ID from a request. It returns the number, and only accepts a normal ID of the
+  type you name. Checking that took three steps before. C# also has `TryDecode`.
+- **PostgreSQL functions** `entity_encode` and `entity_decode`, for using IDs in
+  queries on a `BIGINT` column. See [`postgres/`](postgres/).
+- Python: a command that shows an ID's type and creation time,
+  `python -m entityid user_0JEZkG9znAe`.
+- README: how Entity compares with UUIDv7, ULID, TypeID and Snowflake, and when to
+  choose one of them. Patterns for OpenAPI and JSON Schema, and for finding leaked
+  keys.
 
 ### Fixed
 

@@ -14,6 +14,7 @@ id, err := entity.Generate("user")    // "user_0JEZkG9znAe"
 key, err := entity.Secret("api_key")  // 11-char body + 22 random chars, for API keys
 n, err := entity.NextID()             // raw int64 for a BIGINT primary key
 s, err := entity.Encode("user", n)    // render a stored integer as an ID
+n, err = entity.Decode("user", s)     // and back: any other type, or a secret ID, is an error
 
 p, err := entity.Parse(id)            // p.Prefix, p.Value, p.Timestamp, p.Node, p.Sequence, p.Secret, p.Time()
 ok := entity.IsValid(id, "user")

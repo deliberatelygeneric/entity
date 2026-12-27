@@ -13,6 +13,7 @@ entity::Parsed p = entity::parse(id);           // prefix, value, timestamp, nod
 auto when = p.time_point();                     // std::chrono::system_clock::time_point
 bool ok   = entity::is_valid(id, "user");       // noexcept
 std::string again = entity::encode("user", pk); // render a stored integer
+std::int64_t n = entity::decode("user", again); // and back: any other type, or a secret ID, throws
 
 // Rows created since a point in time: WHERE id >= from. Takes Unix ms or a system_clock time_point.
 std::int64_t from = entity::first_id_at(1767225600000);

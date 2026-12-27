@@ -18,6 +18,7 @@ EntityId.generate("user")            # => "user_0JEZkG9znAe"
 EntityId.secret("api_key")           # => "api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1"
 EntityId.next_id                     # => 260387289985089536, for a BIGINT primary key
 EntityId.encode("user", 260387289985089536) # => "user_0JEZkG9znAe"
+EntityId.decode("user", "user_0JEZkG9znAe") # => 260387289985089536; any other type, or a secret ID, raises
 
 id = EntityId.parse("org_09lnvBHUweI")
 id.prefix                            # => "org"
@@ -52,7 +53,7 @@ ids.generate("user")                 # => "user_09lnvBHUqFE"
 - Failures raise `EntityId::Error` (an `ArgumentError`) with a `code` such as `:invalid_id`. Messages never contain
   the ID being parsed.
 - Prefixes are strings, not symbols: `valid?(id, :user)` is always false.
-- `valid?` accepts normal and secret IDs. Check `secret?` where only one kind is allowed.
+- For an ID you were sent, use `decode`. `valid?` accepts normal and secret IDs: check `secret?` where only one kind is allowed.
 - In a Ractor, create your own `EntityId::Generator`: the default one can't be shared between Ractors.
 - Thread-safe, no dependencies beyond the standard library, ships RBS types. Needs Ruby 3.3 or newer.
 
