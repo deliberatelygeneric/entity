@@ -131,6 +131,22 @@ internal static class Codec
             ? parsed
             : throw new EntityException(EntityErrorCode.InvalidId, Decode(id, out _, out _, out _)!);
 
+    /// <summary>Decodes a normal ID with exactly this prefix. Returns null on success, or what is wrong with it.</summary>
+    internal static string? DecodeNormal([NotNull] string? prefix, string? id, out long value)
+    {
+        value = 0;
+        if (prefix is null || !IsValidPrefix(prefix))
+        {
+            // Not echoed: with the arguments swapped, this is the ID.
+            throw new EntityException(EntityErrorCode.InvalidPrefix, "invalid prefix, expected (prefix, id)");
+        }
+        if (Decode(id, out int prefixLength, out long found, out bool secret) is { } problem) return problem;
+        if (!id.AsSpan(0, prefixLength).SequenceEqual(prefix)) return "ID has a different prefix";
+        if (secret) return "expected a normal ID, got a secret ID";
+        value = found;
+        return null;
+    }
+
     internal static bool IsValid(string? id, string? prefix) =>
         Decode(id, out int prefixLength, out _, out _) is null
         && (prefix is null || id.AsSpan(0, prefixLength).SequenceEqual(prefix));

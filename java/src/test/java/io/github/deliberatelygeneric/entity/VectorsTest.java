@@ -91,6 +91,38 @@ class VectorsTest {
   }
 
   @ParameterizedTest
+  @MethodSource("validStandard")
+  void decodeIsTheInverseOfEncode(JsonNode v) {
+    long value = Long.parseLong(v.get("value").asText());
+    assertEquals(value, Entities.decode(v.get("prefix").asText(), v.get("id").asText()));
+  }
+
+  static Stream<JsonNode> decodeErrors() {
+    return array("decode_errors");
+  }
+
+  @ParameterizedTest
+  @MethodSource("decodeErrors")
+  void decodeErrorVectors(JsonNode v) {
+    EntityException e =
+        assertThrows(
+            EntityException.class,
+            () -> Entities.decode(v.get("prefix").asText(), v.get("id").asText()));
+    assertEquals(v.get("error").asText().toUpperCase(java.util.Locale.ROOT), e.code().name());
+    assertFalse(e.getMessage().contains("0JEZkG9znA"), "the error leaks the ID");
+  }
+
+  @Test
+  void decodeRejectsNull() {
+    assertEquals(
+        EntityException.Code.INVALID_PREFIX,
+        assertThrows(EntityException.class, () -> Entities.decode(null, "user_0JEZkG9znAe")).code());
+    assertEquals(
+        EntityException.Code.INVALID_ID,
+        assertThrows(EntityException.class, () -> Entities.decode("user", null)).code());
+  }
+
+  @ParameterizedTest
   @MethodSource("invalid")
   void invalidVectors(String s) {
     EntityException e = assertThrows(EntityException.class, () -> Entities.parse(s));

@@ -41,6 +41,26 @@ describe("vectors: valid", () => {
   }
 });
 
+describe("vectors: decode", () => {
+  for (const v of VECTORS.valid.filter((v) => !v.secret)) {
+    test(`decode ${v.id}`, () => assert.equal(entityid.decode(v.prefix, v.id), BigInt(v.value)));
+  }
+  for (const v of VECTORS.decode_errors) {
+    test(`reject ${v.reason}`, () => {
+      assert.throws(
+        () => entityid.decode(v.prefix, v.id),
+        (err) => isEntityError(err) && err.code === v.error && !err.message.includes("0JEZkG9znA"),
+      );
+    });
+  }
+  test("reject values that aren't strings", () => {
+    assert.throws(() => entityid.decode(undefined, "user_0JEZkG9znAe"), { code: "invalid_prefix" });
+    for (const id of [undefined, null, 5, ["user_0JEZkG9znAe"]]) {
+      assert.throws(() => entityid.decode("user", id), { code: "invalid_id" });
+    }
+  });
+});
+
 describe("vectors: invalid", () => {
   for (const s of VECTORS.invalid) {
     test(`reject ${JSON.stringify(s)}`, () => {

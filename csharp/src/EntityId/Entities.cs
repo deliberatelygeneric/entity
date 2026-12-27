@@ -62,6 +62,22 @@ public static class Entities
             : throw new EntityException(EntityErrorCode.InvalidValue, $"value out of range: {value}");
     }
 
+    /// <summary>
+    /// Returns the integer inside an ID of the type <paramref name="prefix"/>: the inverse of <see cref="Encode"/>.
+    /// Use it for an ID you were sent. Another type, a malformed ID and a secret ID are all errors, so each integer
+    /// has exactly one accepted text.
+    /// </summary>
+    /// <exception cref="EntityException">The ID is not a normal ID with this prefix, or the prefix is invalid.</exception>
+    public static long Decode(string prefix, string id) =>
+        Codec.DecodeNormal(prefix, id, out long value) is { } problem
+            ? throw new EntityException(EntityErrorCode.InvalidId, problem)
+            : value;
+
+    /// <summary>As <see cref="Decode"/>, but returns false for anything wrong with the ID.</summary>
+    /// <exception cref="EntityException">The prefix is invalid.</exception>
+    public static bool TryDecode(string prefix, [NotNullWhen(true)] string? id, out long value) =>
+        Codec.DecodeNormal(prefix, id, out value) is null;
+
     /// <summary>Decodes an ID using the default epoch.</summary>
     /// <exception cref="EntityException">The ID is malformed.</exception>
     public static ParsedId Parse(string id) => Codec.Parse(id, DefaultEpoch);

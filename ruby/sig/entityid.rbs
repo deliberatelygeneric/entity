@@ -40,6 +40,7 @@ module EntityId
   def self.secret: (String prefix) -> String
   def self.next_id: () -> Integer
   def self.encode: (String prefix, Integer value) -> String
+  def self.decode: (String prefix, String id) -> Integer
   def self.parse: (String id) -> Parsed
   def self.valid?: (untyped id, ?String? prefix) -> bool
   def self.first_id_at: (Time | Integer time) -> Integer

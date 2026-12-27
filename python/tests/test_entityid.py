@@ -44,6 +44,26 @@ def test_valid_vectors_encode(v):
     assert entityid.encode(v["prefix"], int(v["value"])) == v["id"]
 
 
+@pytest.mark.parametrize("v", [v for v in VECTORS["valid"] if not v["secret"]], ids=lambda v: v["id"])
+def test_decode_is_the_inverse_of_encode(v):
+    assert entityid.decode(v["prefix"], v["id"]) == int(v["value"])
+
+
+@pytest.mark.parametrize("v", VECTORS["decode_errors"], ids=lambda v: v["reason"])
+def test_decode_error_vectors(v):
+    with pytest.raises(EntityError) as err:
+        entityid.decode(v["prefix"], v["id"])
+    assert err.value.code == v["error"]
+    assert "0JEZkG9znA" not in str(err.value), "the error leaks the ID"
+
+
+@pytest.mark.parametrize("prefix, id, code", [(None, "user_0JEZkG9znAe", "invalid_prefix"), ("user", None, "invalid_id")])
+def test_decode_rejects_non_strings(prefix, id, code):
+    with pytest.raises(EntityError) as err:
+        entityid.decode(prefix, id)
+    assert err.value.code == code
+
+
 @pytest.mark.parametrize("s", VECTORS["invalid"])
 def test_invalid_vectors(s):
     with pytest.raises(EntityError) as err:

@@ -240,6 +240,25 @@ final class Codec {
     return format(prefix, value);
   }
 
+  static long decodeNormal(String prefix, String id) {
+    if (prefix == null || !isValidPrefix(prefix, 0, prefix.length())) {
+      // Not echoed: with the arguments swapped, this is the ID.
+      throw new EntityException(
+          EntityException.Code.INVALID_PREFIX, "invalid prefix, expected decode(prefix, id)");
+    }
+    int sep = validate(id);
+    if (sep < 0) {
+      throw invalid("malformed ID");
+    }
+    if (sep != prefix.length() || !id.startsWith(prefix)) {
+      throw invalid("ID has a different prefix");
+    }
+    if (id.length() != sep + 1 + BODY_LENGTH) {
+      throw invalid("expected a normal ID, got a secret ID");
+    }
+    return decode(id, sep + 1);
+  }
+
   static long firstIdAt(long unixMillis, long epoch) {
     // epoch is never negative, so the subtraction can't overflow.
     if (unixMillis < epoch || unixMillis - epoch > MAX_TIMESTAMP) {

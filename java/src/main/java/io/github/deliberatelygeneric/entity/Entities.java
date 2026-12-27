@@ -65,6 +65,19 @@ public final class Entities {
   }
 
   /**
+   * Returns the integer inside an ID of the type {@code prefix}: the inverse of {@link #encode}.
+   *
+   * <p>Use it for an ID you were sent. Another type, a malformed ID and a secret ID are all errors
+   * with the code {@code INVALID_ID}, so each integer has exactly one accepted text.
+   *
+   * @throws EntityException if the ID is not a normal ID with this prefix, or with the code {@code
+   *     INVALID_PREFIX} if {@code prefix} is not a valid prefix
+   */
+  public static long decode(String prefix, String id) {
+    return Codec.decodeNormal(prefix, id);
+  }
+
+  /**
    * Decodes an ID using the default epoch.
    *
    * @throws EntityException if the ID is malformed

@@ -282,6 +282,23 @@ module EntityId
       Codec.format(prefix, value)
     end
 
+    # The Integer inside an ID of the type +prefix+: the inverse of encode.
+    #
+    # Use it for an ID you were sent. Another type, a malformed ID and a secret
+    # ID all raise an Error with the code :invalid_id, so each Integer has
+    # exactly one accepted text.
+    def decode(prefix, id)
+      # Not echoed: with the arguments swapped, this is the ID.
+      raise Error.new("invalid prefix, expected decode(prefix, id)", code: :invalid_prefix) unless Codec.valid_prefix?(prefix)
+
+      found, value, secret = decoded = Codec.decode(id)
+      raise Error.new(decoded, code: :invalid_id) if decoded.is_a?(String)
+      raise Error.new("ID has a different prefix", code: :invalid_id) if found != prefix
+      raise Error.new("expected a normal ID, got a secret ID", code: :invalid_id) if secret
+
+      value
+    end
+
     # Decodes an ID using the default epoch.
     def parse(id) = Codec.parse(id, DEFAULT_EPOCH)
 

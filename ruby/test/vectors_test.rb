@@ -31,6 +31,19 @@ class VectorsTest < Minitest::Test
     end
   end
 
+  def test_decode
+    each_vector("valid") do |v|
+      assert_equal Integer(v["value"]), EntityId.decode(v["prefix"], v["id"]) unless v["secret"]
+    end
+    each_vector("decode_errors") do |v|
+      error = assert_raises(EntityId::Error, v["reason"]) { EntityId.decode(v["prefix"], v["id"]) }
+      assert_equal v["error"], error.code.to_s, v["reason"]
+      refute_includes error.full_message, "0JEZkG9znA"
+    end
+    assert_equal :invalid_prefix, assert_raises(EntityId::Error) { EntityId.decode(:user, "user_0JEZkG9znAe") }.code
+    assert_equal :invalid_id, assert_raises(EntityId::Error) { EntityId.decode("user", nil) }.code
+  end
+
   def test_invalid
     each_vector("invalid") do |id|
       error = assert_raises(EntityId::Error, id) { EntityId.parse(id) }

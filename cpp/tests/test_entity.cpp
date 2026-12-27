@@ -150,6 +150,29 @@ TEST(valid_vectors_encode) {
   }
 }
 
+TEST(decode_vectors) {
+  for (const auto& v : vectors()["valid"].items) {
+    if (v["secret"].as_bool()) continue;
+    harness::Context ctx(v["id"].str());
+    CHECK_EQ(entity::decode(v["prefix"].str(), v["id"].str()), v["value"].as_int());
+  }
+  int n = 0;
+  for (const auto& v : vectors()["decode_errors"].items) {
+    const std::string& prefix = v["prefix"].str();
+    const std::string& id = v["id"].str();
+    harness::Context ctx(v["reason"].str());
+    CHECK_THROWS_CODE(entity::decode(prefix, id),
+                      v["error"].str() == "invalid_prefix" ? Code::InvalidPrefix : Code::InvalidId);
+    try {
+      entity::decode(prefix, id);
+    } catch (const Error& e) {
+      CHECK(std::string(e.what()).find("0JEZkG9znA") == std::string::npos);
+    }
+    ++n;
+  }
+  CHECK(n >= 15);
+}
+
 TEST(invalid_vectors) {
   int n = 0;
   for (const auto& v : vectors()["invalid"].items) {

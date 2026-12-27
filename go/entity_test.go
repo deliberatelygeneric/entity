@@ -27,7 +27,13 @@ type vectorFile struct {
 	} `json:"valid"`
 	Invalid         []string `json:"invalid"`
 	InvalidPrefixes []string `json:"invalid_prefixes"`
-	Base62          []struct {
+	DecodeErrors    []struct {
+		Reason string `json:"reason"`
+		Prefix string `json:"prefix"`
+		ID     string `json:"id"`
+		Error  string `json:"error"`
+	} `json:"decode_errors"`
+	Base62 []struct {
 		Value   string `json:"value"`
 		Encoded string `json:"encoded"`
 	} `json:"base62"`
@@ -122,6 +128,30 @@ func TestValidVectors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDecodeVectors(t *testing.T) {
+	vectors := loadVectors(t)
+	for _, v := range vectors.Valid {
+		if v.Secret {
+			continue
+		}
+		if n, err := Decode(v.Prefix, v.ID); err != nil || n != mustInt(t, v.Value) {
+			t.Errorf("Decode(%q, %q) = %d, %v; want %s", v.Prefix, v.ID, n, err, v.Value)
+		}
+	}
+	if len(vectors.DecodeErrors) == 0 {
+		t.Fatal("no decode_errors vectors")
+	}
+	for _, v := range vectors.DecodeErrors {
+		n, err := Decode(v.Prefix, v.ID)
+		// Only one of the two: a caller can tell its own mistake from a bad ID.
+		if errors.Is(err, ErrInvalidID) != (v.Error == "invalid_id") || errors.Is(err, ErrInvalidPrefix) != (v.Error == "invalid_prefix") {
+			t.Errorf("%s: err = %v, want %s", v.Reason, err, v.Error)
+		} else if strings.Contains(err.Error(), "0JEZkG9znA") || n != 0 {
+			t.Errorf("%s: Decode leaks the ID: %d, %v", v.Reason, n, err)
+		}
 	}
 }
 

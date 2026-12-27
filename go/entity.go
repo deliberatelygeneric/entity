@@ -219,6 +219,29 @@ func Encode(prefix string, value int64) (string, error) {
 	return build(prefix, value, 0)
 }
 
+// Decode returns the integer inside an ID of the type prefix: the inverse of
+// Encode. Use it for an ID you were sent. Another type, a malformed ID and a
+// secret ID are all ErrInvalidID, so each integer has exactly one accepted
+// text. ErrInvalidPrefix is only about the prefix argument.
+func Decode(prefix, id string) (int64, error) {
+	if !validPrefix(prefix) {
+		// Not echoed: with the arguments swapped, this is the ID.
+		return 0, fmt.Errorf("%w: expected Decode(prefix, id)", ErrInvalidPrefix)
+	}
+	p, err := parse(id, DefaultEpoch)
+	switch {
+	case errors.Is(err, ErrInvalidPrefix):
+		return 0, fmt.Errorf("%w: invalid prefix in ID", ErrInvalidID)
+	case err != nil:
+		return 0, err
+	case p.Prefix != prefix:
+		return 0, fmt.Errorf("%w: different prefix", ErrInvalidID)
+	case p.Secret:
+		return 0, fmt.Errorf("%w: expected a normal ID, got a secret ID", ErrInvalidID)
+	}
+	return p.Value, nil
+}
+
 func parse(id string, epoch int64) (Parsed, error) {
 	sep := strings.LastIndexByte(id, '_')
 	if sep < 0 {

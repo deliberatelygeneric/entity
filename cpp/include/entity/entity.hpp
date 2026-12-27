@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // getentropy(3): glibc >= 2.25, musl, macOS >= 10.12, the BSDs.
 #if !defined(ENTITY_HAS_GETENTROPY)
@@ -416,6 +417,23 @@ inline std::string encode(std::string_view prefix, std::int64_t value) {
     throw Error(Error::Code::InvalidId, "value out of range: " + std::to_string(value));
   }
   return detail::build(prefix, value);
+}
+
+/// The integer inside an ID of the type `prefix`: the inverse of encode(). Use it for
+/// an ID you were sent. Another type, a malformed ID and a secret ID are all
+/// Error(InvalidId), so each integer has exactly one accepted text. Throws
+/// Error(InvalidPrefix) only if the `prefix` argument itself is not a valid prefix.
+inline std::int64_t decode(std::string_view prefix, std::string_view id) {
+  if (!detail::valid_prefix(prefix)) {
+    // Not echoed: with the arguments swapped, this is the ID.
+    throw Error(Error::Code::InvalidPrefix, "invalid prefix, expected decode(prefix, id)");
+  }
+  detail::View v;
+  const detail::Status s = detail::parse_view(id, v);
+  if (s != detail::Status::Ok) throw Error(Error::Code::InvalidId, detail::status_message(s));
+  if (v.prefix != prefix) throw Error(Error::Code::InvalidId, "ID has a different prefix");
+  if (v.secret) throw Error(Error::Code::InvalidId, "expected a normal ID, got a secret ID");
+  return v.value;
 }
 
 /// The smallest raw integer an ID created at `unix_ms` could have, for querying a

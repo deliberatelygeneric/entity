@@ -2,6 +2,7 @@
 import {
   Entity,
   EntityError,
+  decode,
   encode,
   generate,
   isValid,
@@ -15,9 +16,10 @@ const g: Entity = new Entity({ node: 1, epoch: 0, clock: () => Date.now(), seque
 const id: string = g.generate("user") + generate("x") + g.secret("sk") + encode("x", 1n) + encode("x", 1);
 const p: Parsed = parse(id);
 const v: bigint = p.value + g.nextId();
+const n: bigint = decode("user", id);
 const d: Date = p.date;
 const ok: boolean = g.isValid(id, "user") && !(new EntityError("x") instanceof TypeError);
-void [v, d, ok];
+void [v, n, d, ok];
 
 // Prefix types are opt-in: ordinary calls still return a plain string.
 let reassigned = generate("user");

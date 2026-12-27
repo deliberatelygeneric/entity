@@ -278,7 +278,7 @@ export function encode(prefix: string, value: bigint | number): string {
   return prefix + "_" + encodeParts(ts, low);
 }
 
-// What decode() found. Returning an object from it would make isValid slower.
+// What decodeParts() found. Returning an object from it would make isValid slower.
 let decodedPrefix = "";
 const decoded = new Float64Array(2); // value >> 22, then node + sequence
 
@@ -287,7 +287,7 @@ const decoded = new Float64Array(2); // value >> 22, then node + sequence
  * undefined if it is well-formed: creating an error is slow, and isValid
  * doesn't need one.
  */
-function decode(id: unknown): string | undefined {
+function decodeParts(id: unknown): string | undefined {
   if (typeof id !== "string") return "ID must be a string";
   const sep = id.lastIndexOf("_");
   if (sep < 0) return "missing prefix separator in ID";
@@ -320,8 +320,31 @@ function decode(id: unknown): string | undefined {
   return undefined;
 }
 
+/** Whether the ID that decodeParts() just accepted is a secret one. */
+function hasSecret(id: string): boolean {
+  return id.length > decodedPrefix.length + 1 + BODY_LENGTH;
+}
+
+/**
+ * Return the integer inside an ID of the type `prefix`: the inverse of
+ * {@link encode}.
+ *
+ * Use it for an ID you were sent. Another type, a malformed ID and a secret ID
+ * are all errors with the code `"invalid_id"`, so each integer has exactly one
+ * accepted text.
+ */
+export function decode(prefix: string, id: string): bigint {
+  // Not echoed: with the arguments swapped, this is the ID.
+  if (!isValidPrefix(prefix)) throw new EntityError("invalid prefix, expected decode(prefix, id)", "invalid_prefix");
+  const problem = decodeParts(id);
+  if (problem !== undefined) throw new EntityError(problem);
+  if (decodedPrefix !== prefix) throw new EntityError("ID has a different prefix");
+  if (hasSecret(id)) throw new EntityError("expected a normal ID, got a secret ID");
+  return (BigInt(decoded[0]) << 22n) | BigInt(decoded[1]);
+}
+
 function parseWith(id: string, epoch: number): Parsed {
-  const problem = decode(id);
+  const problem = decodeParts(id);
   if (problem !== undefined) throw new EntityError(problem);
   const ts = decoded[0];
   const low = decoded[1];
@@ -332,7 +355,7 @@ function parseWith(id: string, epoch: number): Parsed {
     timestamp,
     node: low >>> 12,
     sequence: low & MAX_SEQUENCE,
-    secret: id.length > decodedPrefix.length + 1 + BODY_LENGTH,
+    secret: hasSecret(id),
     date: new Date(timestamp),
   };
 }
@@ -490,7 +513,7 @@ export class Entity {
 }
 
 function validWith(id: unknown, prefix: string | undefined): boolean {
-  return decode(id) === undefined && (prefix === undefined || decodedPrefix === prefix);
+  return decodeParts(id) === undefined && (prefix === undefined || decodedPrefix === prefix);
 }
 
 // --------------------------------------------------------------------------- //

@@ -26,6 +26,7 @@ __all__ = [
     "Entity",
     "EntityError",
     "Parsed",
+    "decode",
     "encode",
     "first_id_at",
     "generate",
@@ -196,6 +197,26 @@ def _explain(id: str) -> EntityError:
     if _ID_RE.fullmatch(id) is None:
         return EntityError("invalid length or character in ID")
     return EntityError("ID value overflows 63 bits")
+
+
+def decode(prefix: str, id: str) -> int:
+    """Return the integer inside an ID of the type ``prefix``: the inverse of :func:`encode`.
+
+    Use it for an ID you were sent. Another type, a malformed ID and a secret
+    ID are all errors with the code ``invalid_id``, so each integer has exactly
+    one accepted text.
+    """
+    if not _valid_prefix(prefix):
+        # Not echoed: with the arguments swapped, this is the ID.
+        raise EntityError("invalid prefix, expected decode(prefix, id)", "invalid_prefix")
+    match = _match(id)
+    if match is None:
+        raise _explain(id)
+    if match[1] != prefix:
+        raise EntityError("ID has a different prefix")
+    if match[3] is not None:
+        raise EntityError("expected a normal ID, got a secret ID")
+    return _decode62(match[2])
 
 
 def _parse(id: str, epoch: int) -> Parsed:

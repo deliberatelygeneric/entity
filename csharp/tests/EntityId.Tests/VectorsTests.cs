@@ -55,6 +55,45 @@ public class VectorsTests
     }
 
     [Fact]
+    public void Decode_is_the_inverse_of_encode()
+    {
+        foreach (var v in List("valid").Where(v => !v.GetProperty("secret").GetBoolean()))
+        {
+            string id = v.GetProperty("id").GetString()!, prefix = v.GetProperty("prefix").GetString()!;
+            Assert.Equal(Int(v.GetProperty("value")), Entities.Decode(prefix, id));
+            Assert.True(Entities.TryDecode(prefix, id, out long value));
+            Assert.Equal(Int(v.GetProperty("value")), value);
+        }
+    }
+
+    [Fact]
+    public void Decode_errors()
+    {
+        foreach (var v in List("decode_errors"))
+        {
+            string id = v.GetProperty("id").GetString()!, prefix = v.GetProperty("prefix").GetString()!;
+            var want = v.GetProperty("error").GetString() == "invalid_prefix"
+                ? EntityErrorCode.InvalidPrefix
+                : EntityErrorCode.InvalidId;
+            var e = Assert.Throws<EntityException>(() => Entities.Decode(prefix, id));
+            Assert.Equal(want, e.Code);
+            Assert.DoesNotContain("0JEZkG9znA", e.ToString(), StringComparison.Ordinal);
+            if (want == EntityErrorCode.InvalidId)
+            {
+                Assert.False(Entities.TryDecode(prefix, id, out long value));
+                Assert.Equal(0, value);
+            }
+            else // a mistake in the program, not in the ID
+            {
+                Assert.Throws<EntityException>(() => Entities.TryDecode(prefix, id, out _));
+            }
+        }
+        Assert.Equal(EntityErrorCode.InvalidPrefix, Assert.Throws<EntityException>(() => Entities.Decode(null!, "user_0JEZkG9znAe")).Code);
+        Assert.Equal(EntityErrorCode.InvalidId, Assert.Throws<EntityException>(() => Entities.Decode("user", null!)).Code);
+        Assert.False(Entities.TryDecode("user", null, out _));
+    }
+
+    [Fact]
     public void Invalid_ids_are_rejected_without_echoing_secrets()
     {
         foreach (var v in List("invalid"))
