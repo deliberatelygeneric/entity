@@ -148,8 +148,8 @@ produce a duplicate:
 
 - **Several generators in one process.** Each one you create reads the same
   `ENTITY_NODE_ID`. Create one and share it, or give each its own `node`.
-- **Forked workers.** They share the number set for their parent. See the note
-  below.
+- **Several workers in one container or service.** They all read the same
+  `ENTITY_NODE_ID`. See the note below.
 - **A restart while the clock is behind.** After an extreme burst (more than
   4,096 IDs in a millisecond) a generator's timestamps run slightly ahead of the
   clock, and a system clock can be set back. A process that restarts with the
@@ -157,12 +157,15 @@ produce a duplicate:
 
 So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
 
-> **Using a pre-forking server** (gunicorn with `--preload`, uWSGI, Celery
-> prefork, Puma, Unicorn)? Python, Ruby and PHP re-pick the random node and counter
-> start in each worker after a fork. A node set with `ENTITY_NODE_ID` is shared by
-> every worker, so either leave it unset or create a generator in each worker with
-> its own `node`. The other languages don't detect a fork: there, create the
-> generator after forking.
+> **Does your server run several workers** (Gunicorn, Uvicorn, uWSGI, Celery,
+> Puma, Unicorn, PHP-FPM, Node's `cluster`, PM2)? They all get the same
+> `ENTITY_NODE_ID`, which is worse than not setting it: four workers that each pick
+> their own number have a 0.6% chance that two of them match. So either leave it
+> unset, or create a generator in each worker with its own `node`.
+>
+> If workers are forked from a process that already has a generator, Python, Ruby
+> and PHP re-pick the random node and counter start in each one. The other languages
+> don't detect a fork: there, create the generator after forking.
 >
 > **Restoring many processes from one memory snapshot** (CRIU, CRaC, SnapStart)?
 > Create the generator after the restore, in every language. That alone may not be
@@ -216,8 +219,21 @@ db.execute("INSERT INTO users (id, email) VALUES (%s, %s)", (user_id, email))
 # {"id": "user_0JEZkG9znAe", "email": "..."}
 ```
 
-Prefer storing text? That works too: `generate("user")` into a `TEXT` column.
-The IDs sort correctly as text, so `ORDER BY id` still means "oldest first".
+Prefer storing text? That works too, with one thing to get right: **upper and
+lower case letters matter in an ID**. `user_0JEZkG9znAe` and `user_0JEZkG9znAE`
+are two different IDs, but many databases ignore case unless told otherwise.
+MySQL's default settings would treat them as the same ID, so a search for one
+could find the other. Choose a column type that compares the exact characters:
+
+| Database   | Column type                                            |
+|------------|--------------------------------------------------------|
+| PostgreSQL | `TEXT COLLATE "C"`                                     |
+| MySQL, MariaDB | `VARCHAR(44) CHARACTER SET ascii COLLATE ascii_bin` |
+| SQL Server | `VARCHAR(44) COLLATE Latin1_General_BIN2`              |
+| SQLite     | `TEXT` (the default is already right)                  |
+
+`ORDER BY id` then means "oldest first", as it does for numbers. The longest
+normal ID is 44 characters. Use the same type for columns that refer to the ID.
 
 ### Accept an ID from a request
 
@@ -357,6 +373,10 @@ db.fetch_all("SELECT * FROM users WHERE id >= %s AND id < %s", (start, end))  # 
 
 Give every running copy of your app its own `ENTITY_NODE_ID` from 0 to 1023
 ([why](#can-two-ids-ever-be-the-same)).
+
+**Only do this if each container runs a single process that makes IDs.** Every
+worker in a container gets the same number, so if yours runs several, leave
+`ENTITY_NODE_ID` unset or give each worker its own `node`.
 
 **Docker Compose:** give each service its own number. Don't combine a fixed
 number with `deploy.replicas`, because every replica would get the same one.
