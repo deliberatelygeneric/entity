@@ -34,7 +34,7 @@ __all__ = [
     "secret",
 ]
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 DEFAULT_EPOCH = 1_735_689_600_000  # 2025-01-01T00:00:00Z in Unix milliseconds

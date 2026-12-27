@@ -779,7 +779,7 @@ ids.generate("order");
 include(FetchContent)
 FetchContent_Declare(entity
   GIT_REPOSITORY https://github.com/deliberatelygeneric/entity
-  GIT_TAG v1.2.1
+  GIT_TAG v1.3.0
   SOURCE_SUBDIR cpp)
 FetchContent_MakeAvailable(entity)
 target_link_libraries(app PRIVATE entity::entity)
@@ -811,7 +811,7 @@ ids.generate("order");
 <dependency>
   <groupId>io.github.deliberatelygeneric</groupId>
   <artifactId>entityid</artifactId>
-  <version>1.2.1</version>
+  <version>1.3.0</version>
 </dependency>
 ```
 </details>
