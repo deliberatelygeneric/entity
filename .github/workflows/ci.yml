@@ -25,6 +25,20 @@ jobs:
       - run: python spec/generate_vectors.py
       - run: git diff --exit-code spec/vectors.json
 
+  postgres:
+    name: PostgreSQL functions
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    defaults:
+      run:
+        working-directory: postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+
   python:
     name: Python ${{ matrix.python }}
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
