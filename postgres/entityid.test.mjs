@@ -56,6 +56,37 @@ test("NULL stays NULL", async () => {
   assert.equal(await decode(null), null);
 });
 
+describe("entity_next_id", () => {
+  test("gives each row a new ID in creation order", async () => {
+    await db.exec("CREATE TABLE users (id bigint PRIMARY KEY DEFAULT entity_next_id(), n int)");
+    const from = Date.now();
+    for (let i = 0; i < 5; i++) await db.exec("INSERT INTO users (n) SELECT generate_series(1, 2000)");
+    const { rows } = await db.query(`
+      SELECT count(DISTINCT id)::int AS ids, count(DISTINCT id >> 22)::int > 5 AS time_moves,
+             min((id >> 22) + 1735689600000)::float8 AS first, max((id >> 22) + 1735689600000)::float8 AS last
+      FROM users`);
+    assert.equal(rows[0].ids, 10000);
+    assert.ok(rows[0].time_moves);
+    assert.ok(rows[0].first >= from - 1 && rows[0].last <= Date.now() + 1, JSON.stringify(rows[0]));
+  });
+
+  test("carries on after the file is run again", async () => {
+    const next = async () => Number((await db.query("SELECT entity_next_id() & 4194303 AS n")).rows[0].n);
+    const before = await next();
+    await db.exec(read("entityid.sql"));
+    assert.equal(await next(), before + 1);
+  });
+
+  test("works from any schema", async () => {
+    await db.exec("CREATE SCHEMA other; SET search_path = other");
+    try {
+      assert.ok((await db.query("SELECT public.entity_next_id() AS id")).rows[0].id > 0);
+    } finally {
+      await db.exec("RESET search_path");
+    }
+  });
+});
+
 test("the functions work in an index and are safe to run in parallel", async () => {
   const { rows } = await db.query(
     "SELECT provolatile, proparallel FROM pg_proc WHERE proname IN ('entity_encode', 'entity_decode')",

@@ -2,6 +2,7 @@
 --
 --   entity_encode('user', 260387289985089536)  ->  'user_0JEZkG9znAe'
 --   entity_decode('user_0JEZkG9znAe')          ->  260387289985089536
+--   id bigint PRIMARY KEY DEFAULT entity_next_id()
 --
 -- Bad input is an error, and NULL stays NULL. Safe to run again.
 -- SPDX-License-Identifier: Apache-2.0
@@ -44,3 +45,12 @@ BEGIN
   RETURN value;
 END;
 $$;
+
+CREATE SEQUENCE IF NOT EXISTS entity_sequence;
+
+-- A new number. Every connection takes the next value of one sequence for the 22 bits that a library fills with its
+-- node and counter, so two are never the same, however many processes or servers insert at once.
+CREATE OR REPLACE FUNCTION entity_next_id() RETURNS bigint
+LANGUAGE sql VOLATILE PARALLEL UNSAFE
+RETURN (floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - 1735689600000) << 22
+  | (nextval('entity_sequence') & 4194303);
