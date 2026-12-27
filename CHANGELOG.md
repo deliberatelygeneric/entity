@@ -17,6 +17,11 @@ Versioning rules for Entity:
 
 ## [Unreleased]
 
+### Added
+
+- **PHP** (8.3+) implementation. It isn't on Packagist yet; its README shows how
+  to install it from GitHub.
+
 ## [1.2.1] - 2026-12-23
 
 ### Added

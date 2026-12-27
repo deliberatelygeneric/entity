@@ -182,3 +182,21 @@ jobs:
           working-directory: ruby
       - run: bundle exec rake test
       - run: gem build entityid.gemspec # catches packaging mistakes before a release
+
+  php:
+    name: PHP ${{ matrix.php }}
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.3", "8.4", "8.5", "8.6"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pcntl, posix # for the fork tests
+          coverage: none
+      - run: composer validate --strict
+      - run: composer install --no-interaction --no-progress
+      - run: php/vendor/bin/phpunit -c php --fail-on-skipped

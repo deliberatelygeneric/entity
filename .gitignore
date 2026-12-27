@@ -8,3 +8,5 @@ node_modules/
 target/
 .remember/
 SPEC.md
+vendor/
+/composer.lock

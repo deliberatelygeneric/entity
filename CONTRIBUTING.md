@@ -56,6 +56,8 @@ cpp/                   header-only C++17           (CMake: entity::entity)
 java/                  Java 11+                    (Maven: io.github.deliberatelygeneric:entityid)
 csharp/                C#, .NET 10+                (NuGet: EntityId)
 ruby/                  Ruby 3.3+                   (RubyGems: entityid)
+php/                   PHP 8.3+                    (Composer: deliberatelygeneric/entityid)
+composer.json          the PHP package; Composer only reads it from the top directory
 ```
 
 **Python is the reference implementation.** It is the one used to generate the
@@ -75,10 +77,11 @@ You only need the toolchain for the language you're changing. CI runs them all.
 | Java     | JDK 11+, Maven    | `cd java && mvn -B verify`                                     |
 | C#       | .NET SDK 10+      | `cd csharp && dotnet test`                                     |
 | Ruby     | Ruby 3.3+         | `cd ruby && bundle install && bundle exec rake test`           |
+| PHP      | 64-bit PHP 8.3+, Composer | `composer install && php/vendor/bin/phpunit -c php`    |
 
 Benchmarks: `python bench/bench.py` (Python), `npm run bench` (Node), `go test -bench=. -benchmem -run=^$` (Go),
 `cargo run --release --example bench` (Rust), the `bench` target (C++), the
-`Bench` class (Java), `bench/EntityId.Bench` (C#) and `bench/bench.rb` (Ruby). See each package's README.
+`Bench` class (Java), `bench/EntityId.Bench` (C#), `bench/bench.rb` (Ruby) and `bench/bench.php` (PHP). See each package's README.
 
 ## Making a change
 
@@ -116,7 +119,7 @@ We use [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/
 | `ci`       | CI configuration                              | none         |
 | `chore`    | Maintenance that fits nothing else            | none         |
 
-**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`,
+**Scopes:** `python`, `node`, `go`, `rust`, `cpp`, `java`, `csharp`, `ruby`, `php`,
 `spec` (the standard and vectors), `deps`, `release`. Leave the scope out for repo-wide changes.
 
 **Breaking changes** add `!` after the type or scope and a `BREAKING CHANGE:`
@@ -344,7 +347,7 @@ return (last << 22) | (node << 12) | sequence
   cryptographic, because sequence values are not secret, but each generator
   MUST be seeded independently. Implementations MUST let tests replace it, so
   the shared vectors are reproducible.
-- **Forked processes.** Where pre-forking servers are common (Python, Ruby), a
+- **Forked processes.** Where pre-forking servers are common (Python, Ruby, PHP), a
   forked child SHOULD re-draw a random node and re-seed `start()`, so workers
   don't inherit identical generators. Nodes set explicitly stay as they are.
 - **Copied memory.** Random bytes for secrets MUST NOT be fetched ahead and kept
