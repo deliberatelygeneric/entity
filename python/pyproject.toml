@@ -26,6 +26,9 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/deliberatelygeneric/entity"
 
+[project.scripts]
+entityid = "entityid.__main__:main"
+
 [project.optional-dependencies]
 test = ["pytest>=8"]
 
