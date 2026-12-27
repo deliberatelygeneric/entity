@@ -1,0 +1,24 @@
+{
+    "name": "deliberatelygeneric/entityid",
+    "description": "Pragmatic, friendly and efficient unique identifiers: user_0JEZkG9znAe",
+    "keywords": ["id", "uuid", "ulid", "snowflake", "identifier", "api-key"],
+    "homepage": "https://github.com/deliberatelygeneric/entity",
+    "license": "Apache-2.0",
+    "type": "library",
+    "require": {
+        "php-64bit": "^8.3"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0"
+    },
+    "autoload": {
+        "psr-4": { "DeliberatelyGeneric\\Entity\\": "php/src/" }
+    },
+    "autoload-dev": {
+        "psr-4": { "DeliberatelyGeneric\\Entity\\Tests\\": "php/tests/" }
+    },
+    "config": {
+        "vendor-dir": "php/vendor",
+        "sort-packages": true
+    }
+}

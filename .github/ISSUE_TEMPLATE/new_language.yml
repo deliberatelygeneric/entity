@@ -6,14 +6,14 @@ body:
     id: language
     attributes:
       label: Language
-      placeholder: "Swift, PHP, Elixir, ..."
+      placeholder: "Swift, Kotlin, Elixir, ..."
     validations:
       required: true
   - type: input
     id: package
     attributes:
       label: Proposed package name and registry
-      placeholder: "entityid on Packagist"
+      placeholder: "entityid on Hex"
   - type: textarea
     id: notes
     attributes:

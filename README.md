@@ -12,7 +12,7 @@
 
 `user_0JEZkG9znAe`
 
-Python · TypeScript / Node · Go · Rust · C++ · Java · C# · Ruby
+Python · TypeScript / Node · Go · Rust · C++ · Java · C# · Ruby · PHP
 
 </div>
 
@@ -36,7 +36,7 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 - 🔢 **Fits in a `BIGINT`.** Store 8 bytes in your database and show the text in
   your API.
 - 🔐 **Secret IDs for keys and tokens**, which can't be guessed.
-- 🌍 **The same in eight languages.** An ID made in Go parses in Python and
+- 🌍 **The same in nine languages.** An ID made in Go parses in Python and
   renders the same in TypeScript.
 
 ## Contents
@@ -62,6 +62,7 @@ entityid.secret("api_key")     # 'api_key_0JEZkG9znAgIaN1PBXkdEQE4FsRcXKZv1'
 | Java 11+   | Maven: `io.github.deliberatelygeneric:entityid`               |
 | C# (.NET 10+) | `dotnet add package EntityId`                              |
 | Ruby 3.3+  | `gem install entityid`                                        |
+| PHP 8.3+   | [`composer require`](php/#install), from this repository      |
 
 ## Normal IDs and secret IDs
 
@@ -157,7 +158,7 @@ produce a duplicate:
 So keep a `PRIMARY KEY` or `UNIQUE` constraint in your database, as with any ID.
 
 > **Using a pre-forking server** (gunicorn with `--preload`, uWSGI, Celery
-> prefork, Puma, Unicorn)? Python and Ruby re-pick the random node and counter
+> prefork, Puma, Unicorn)? Python, Ruby and PHP re-pick the random node and counter
 > start in each worker after a fork. A node set with `ENTITY_NODE_ID` is shared by
 > every worker, so either leave it unset or create a generator in each worker with
 > its own `node`. The other languages don't detect a fork: there, create the
@@ -443,19 +444,19 @@ ids.generate("user"); // "user_09lnvBHUqFE"
 | First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`       | `FirstIDAt(when)`        | `first_id_at(unix_ms)?`              |
 | Your own generator         | `Entity(node=7)`       | `new Entity({node: 7})` | `New(WithNode(7))`       | `Entity::builder().node(7).build()?` |
 
-| What you want              | C++                    | Java                            | C#                                    | Ruby                       |
-|----------------------------|------------------------|---------------------------------|---------------------------------------|----------------------------|
-| New normal ID              | `generate("user")`     | `generate("user")`              | `Generate("user")`                    | `generate("user")`         |
-| New secret ID              | `secret("api_key")`    | `secret("api_key")`             | `Secret("api_key")`                   | `secret("api_key")`        |
-| New ID as a number         | `next_id()` (int64_t)  | `nextId()` (long)               | `NextId()` (long)                     | `next_id`                  |
-| Number → text              | `encode("user", n)`    | `encode("user", n)`             | `Encode("user", n)`                   | `encode("user", n)`        |
-| Text → parts               | `parse(id)`            | `parse(id)`                     | `Parse(id)`, `TryParse(id, out p)`    | `parse(id)`                |
-| Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`           | `IsValid(id, "user")`                 | `valid?(id, "user")`       |
-| First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`               | `FirstIdAt(when)`                     | `first_id_at(when)`        |
-| Your own generator         | `Generator(opts)`      | `Entity.builder().node(7).build()` | `new EntityGenerator(new() { Node = 7 })` | `Generator.new(node: 7)` |
+| What you want              | C++                    | Java                            | C#                                    | Ruby                       | PHP                       |
+|----------------------------|------------------------|---------------------------------|---------------------------------------|----------------------------|---------------------------|
+| New normal ID              | `generate("user")`     | `generate("user")`              | `Generate("user")`                    | `generate("user")`         | `generate('user')`        |
+| New secret ID              | `secret("api_key")`    | `secret("api_key")`             | `Secret("api_key")`                   | `secret("api_key")`        | `secret('api_key')`       |
+| New ID as a number         | `next_id()` (int64_t)  | `nextId()` (long)               | `NextId()` (long)                     | `next_id`                  | `nextId()`                |
+| Number → text              | `encode("user", n)`    | `encode("user", n)`             | `Encode("user", n)`                   | `encode("user", n)`        | `encode('user', $n)`      |
+| Text → parts               | `parse(id)`            | `parse(id)`                     | `Parse(id)`, `TryParse(id, out p)`    | `parse(id)`                | `parse($id)`              |
+| Check an ID (and its type) | `is_valid(id, "user")` | `isValid(id, "user")`           | `IsValid(id, "user")`                 | `valid?(id, "user")`       | `isValid($id, 'user')`    |
+| First number at a time     | `first_id_at(when)`    | `firstIdAt(when)`               | `FirstIdAt(when)`                     | `first_id_at(when)`        | `firstIdAt($when)`        |
+| Your own generator         | `Generator(opts)`      | `Entity.builder().node(7).build()` | `new EntityGenerator(new() { Node = 7 })` | `Generator.new(node: 7)` | `new Generator(node: 7)`  |
 
 These live in `entityid` (Python, Rust), `@deliberatelygeneric/entityid`, `entity`
-(Go, C++), `Entities` (Java, C#) and `EntityId` (Ruby).
+(Go, C++), `Entities` (Java, C#) and `EntityId` (Ruby, PHP).
 
 `parse()` returns the **prefix**, the **value** (the number), the **timestamp**
 (Unix milliseconds), the **node**, the **sequence** and whether it's a
@@ -665,6 +666,26 @@ EntityId.valid?("user_0JEZkG9znAe", "user") # => true
 
 ids = EntityId::Generator.new(node: 7)
 ids.generate("order")
+```
+</details>
+
+<details>
+<summary><b>PHP</b></summary>
+
+```php
+use DeliberatelyGeneric\Entity\EntityId;
+use DeliberatelyGeneric\Entity\Generator;
+
+EntityId::generate('user');                    // "user_0JEZkG9znAe"
+EntityId::secret('api_key');
+$pk = EntityId::nextId();
+EntityId::encode('user', $pk);
+
+$p = EntityId::parse('user_0JEZkG9znAe');      // $p->prefix, $p->value, $p->node, $p->secret, $p->time()
+EntityId::isValid('user_0JEZkG9znAe', 'user'); // true
+
+$ids = new Generator(node: 7);
+$ids->generate('order');
 ```
 </details>
 
