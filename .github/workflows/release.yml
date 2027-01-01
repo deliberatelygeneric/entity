@@ -10,6 +10,9 @@ name: Release
 # registry and creates a GitHub Release. Each registry is skipped if it already
 # has the version, so a failed release can simply be re-run with "Run workflow".
 # Packages are built from the tag, so a re-run can't pick up newer code from main.
+#
+# It runs on our own machines, as ci.yml explains, except the npm job. Only code on main gets here, and
+# each job starts on a fresh machine.
 
 on:
   push:
@@ -27,7 +30,7 @@ jobs:
   plan:
     name: Check version
     if: github.ref == 'refs/heads/main' # "Run workflow" can be started from any branch
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
@@ -56,7 +59,7 @@ jobs:
   tag:
     name: Tag
     needs: [plan, test]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       contents: write
     steps:
@@ -81,7 +84,7 @@ jobs:
   npm:
     name: npm
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest # npm accepts trusted publishing from GitHub's own machines only
     permissions:
       contents: read
       id-token: write # trusted publishing to npmjs.com
@@ -124,7 +127,7 @@ jobs:
   pypi:
     name: PyPI
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       id-token: write # trusted publishing
     steps:
@@ -149,7 +152,7 @@ jobs:
   crates:
     name: crates.io
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       id-token: write # trusted publishing
     defaults:
@@ -181,7 +184,7 @@ jobs:
   maven:
     name: Maven
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       contents: read
       packages: write # GitHub Packages
@@ -241,7 +244,7 @@ jobs:
     name: NuGet
     if: vars.NUGET_USER != '' # skipped until set up, see CONTRIBUTING.md
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       contents: read
       id-token: write # trusted publishing
@@ -282,7 +285,7 @@ jobs:
     name: RubyGems
     if: vars.RUBYGEMS_OWNER_ID != '' # skipped until set up, see CONTRIBUTING.md
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       contents: read
       id-token: write # trusted publishing
@@ -320,7 +323,7 @@ jobs:
   go:
     name: Go
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     steps:
       - name: Ask the Go proxy and pkg.go.dev to index the new version
         env:
@@ -332,7 +335,7 @@ jobs:
   github-release:
     name: GitHub Release
     needs: [plan, tag]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     permissions:
       contents: write
     steps:
